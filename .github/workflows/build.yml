@@ -105,4 +105,6 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           awk -v v="## $version" 'index($0, v) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
           { echo; echo '```'; cat out/SHA256SUMS.txt; echo '```'; } >> notes.md
+          policy="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/code-signing-policy.md"
+          { echo; echo "[Code signing policy and privacy]($policy)"; } >> notes.md
           gh release create "$GITHUB_REF_NAME" out/* --title "Tonewire for Windows $version" --notes-file notes.md --verify-tag

@@ -51,6 +51,13 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 [CustomMessages]
 en.StartWithWindows=Start with Windows (recommended)
 de.StartWithWindows=Mit Windows starten (empfohlen)
+; What the page "Ready to Install" shows. "|" begins a new line, %1 is the folder.
+en.Changes=What Setup changes on this computer:||•  Program: %1|•  ASIO driver “Tonewire” for audio programs|•  Firewall: Tonewire may receive from the local network,|    only on UDP 5004, 9875, 319 and 320
+de.Changes=Das ändert sich auf diesem Computer:||•  Programm: %1|•  ASIO-Treiber «Tonewire» für Tonprogramme|•  Firewall: Tonewire darf aus dem eigenen Netz empfangen,|    nur auf UDP 5004, 9875, 319 und 320
+en.ChangesAutostart=|•  Tonewire starts with Windows
+de.ChangesAutostart=|•  Tonewire startet mit Windows
+en.ChangesEnd=||To remove it all: Windows Settings, Apps, Tonewire.|Tonewire sends no data to its makers.
+de.ChangesEnd=||Alles wieder entfernen: Windows-Einstellungen, Apps, Tonewire.|Tonewire schickt keine Daten an seine Hersteller.
 en.Firewall=Opening the firewall for Tonewire only, from the local network only …
 de.Firewall=Die Firewall wird geöffnet, nur für Tonewire und nur aus dem eigenen Netz …
 en.InUse=An audio program is using the driver of Tonewire. Close it and try again.
@@ -143,6 +150,16 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if not EndTonewire then Result := CustomMessage('StillRunning');
+end;
+
+{ Nobody should find out afterwards what has changed. }
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo,
+  MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := FmtMessage(CustomMessage('Changes'), [ExpandConstant('{app}')]);
+  if WizardIsTaskSelected('autostart') then Result := Result + CustomMessage('ChangesAutostart');
+  Result := Result + CustomMessage('ChangesEnd');
+  StringChangeEx(Result, '|', NewLine, True);
 end;
 
 function InitializeUninstall: Boolean;

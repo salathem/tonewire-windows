@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5.1 (not released yet)
+
+- The installer says what it changes on the computer before it starts.
+
 ## 2.5.0
 
 First public version.

@@ -31,15 +31,16 @@ Everything that was measured, also what went wrong: [IMPLEMENTATIONS](https://gi
 You need Windows 10 (1809 or later) or Windows 11, 64 bit, and a network cable. Wi-Fi is not suitable.
 
 1. Download `Tonewire-…-setup.exe` from the [latest release](https://github.com/salathem/tonewire-windows/releases/latest).
+   Your browser may hold the file back and say that it is not commonly downloaded. That is true: Tonewire is new, and the file is [not signed yet](docs/code-signing-policy.md). Open the list of downloads, choose **Keep** in the menu of the file, and confirm.
 2. Close your audio programs and open the file.
-3. Windows says **"Windows protected your PC"** and names an unknown publisher, because the file carries no paid signature. Choose **More info**, then **Run anyway**. If you would rather check first, see below.
+3. Windows says **"Windows protected your PC"** and names an unknown publisher, for the same reason. Choose **More info**, then **Run anyway**. If you would rather check the file first, see below.
 4. Choose the number of channels and the network port with the cable.
 5. On the right, choose **Add a stream …**. Announced streams appear by themselves, sometimes only after a minute.
 6. In your audio program, choose **Tonewire** as the ASIO device.
 
 If **Smart App Control** is on (Windows 11), it blocks every program without a signature, and there is no exception for single programs. Then Tonewire does not work on that PC. We do not advise turning it off for this.
 
-**What the installer changes:** it copies the program to `C:\Program Files\Tonewire`, registers the ASIO driver, starts Tonewire with Windows (you can untick that), adds an entry to the start menu, and adds one firewall rule: only this program, only UDP ports 5004, 9875, 319 and 320, only from the local network, only incoming. There is no driver in the kernel, no account, no update service, and nothing is sent to us.
+**What the installer changes:** it copies the program to `C:\Program Files\Tonewire`, registers the ASIO driver, starts Tonewire with Windows (you can untick that), adds an entry to the start menu, and adds one firewall rule: only this program, only UDP ports 5004, 9875, 319 and 320, only from the local network, only incoming. There is no driver in the kernel, no account, no update service, and nothing is sent to us, see [privacy](docs/code-signing-policy.md#privacy).
 
 **To remove it:** Windows Settings, Apps, Tonewire. Your settings stay in `%LOCALAPPDATA%\Tonewire` until you delete that folder.
 
@@ -91,6 +92,10 @@ iscc installer\tonewire.iss            the installer, with Inno Setup 6
 | `installer` | The description of the installer |
 | `tests` | Test programs and test cases, all inside one computer |
 | `third_party` | [cwASIO](https://github.com/s13n/cwASIO) (MIT), unchanged |
+
+## Code signing policy
+
+The releases are not signed yet. [Code signing policy and privacy](docs/code-signing-policy.md) says what is planned, who decides, and what Tonewire sends into your network.
 
 ## Trademarks and license
 
