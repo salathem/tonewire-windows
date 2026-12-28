@@ -14,6 +14,10 @@ static void WINAPI networkChanged(void* look, MIB_IPINTERFACE_ROW*, MIB_NOTIFICA
     *(std::atomic<bool>*)look = true;
 }
 
+static void WINAPI routeChanged(void* look, MIB_IPFORWARD_ROW2*, MIB_NOTIFICATION_TYPE) {
+    *(std::atomic<bool>*)look = true;
+}
+
 bool Engine::start(const Settings& set) {
     if (!memory_.open()) return false;
     WSADATA w;
@@ -36,7 +40,8 @@ bool Engine::start(const Settings& set) {
     look_ = true;
     receiver_.start(s, &ptp_);
     browser_.start(s);
-    sender_.start(s, &ptp_, &browser_);
+    gate_.start();
+    sender_.start(s, &ptp_, &browser_, &gate_);
     watch_ = std::thread([this] { watch(); });
     apply(set);
     return true;
@@ -50,6 +55,7 @@ void Engine::stop() {
     receiver_.stop();
     quit_ = true;
     if (watch_.joinable()) watch_.join();
+    gate_.stop();
     Shared* s = memory_.get();
     s->heartbeat = 0;
     s->appPid = 0;
@@ -64,7 +70,10 @@ void Engine::apply(const Settings& set) {
         std::lock_guard<std::mutex> l(lock_);
         ptpNew = set.tx.on != ptp_.running() || set.tx.ptpDomain != set_.tx.ptpDomain ||
                  set.tx.ptpPort != set_.tx.ptpPort;
-        if (set.adapter != set_.adapter) look_ = true;
+        if (set.adapter != set_.adapter) {
+            look_ = true;
+            gate_.restart();
+        }
         set_ = set;
     }
     s->channels = (uint32_t)set.channels;
@@ -75,7 +84,7 @@ void Engine::apply(const Settings& set) {
         s->ptpHeard = 0;
         s->ptpLocked = 0;
     } else {
-        if (ptpNew) ptp_.start(s, set.tx.ptpDomain, set.tx.ptpPort);
+        if (ptpNew) ptp_.start(s, &gate_, set.tx.ptpDomain, set.tx.ptpPort);
         sender_.configure(set);
     }
     receiver_.configure(set.rx);
@@ -83,28 +92,37 @@ void Engine::apply(const Settings& set) {
 
 // Always the adapter the user chose, never another one. If it is gone, the window says so.
 void Engine::watch() {
-    HANDLE note = nullptr;
+    HANDLE note = nullptr, route = nullptr;
     NotifyIpInterfaceChange(AF_INET, networkChanged, &look_, FALSE, &note);
+    NotifyRouteChange2(AF_INET, routeChanged, &look_, FALSE, &route);  // a router comes or goes
     int64_t next = 0;
+    Adapter a;
+    bool ok = false;
+    std::wstring wanted;
     while (!quit_) {
         const int64_t j = msNow();
         Shared* s = memory_.get();
-        if (look_.exchange(false) || j >= next) {
-            std::wstring wanted;
+        const bool told = look_.exchange(false);
+        if (told || j >= next) {
+            if (told) gate_.changed();
             {
                 std::lock_guard<std::mutex> l(lock_);
                 wanted = set_.adapter;
             }
-            Adapter a;
-            const bool ok = findAdapter(wanted, a);
+            ok = findAdapter(wanted, a);
             if (ok) wcsncpy_s(s->adapter, a.name.c_str(), _TRUNCATE);
             s->adapterIp = ok ? a.ip : 0;
             s->adapterIndex = ok ? (uint32_t)a.index : 0;
-            next = j + (ok ? 5000 : 500);
+            next = j + (!ok ? 500 : gate_.settled() ? 5000 : 1000);
+        }
+        {
+            std::lock_guard<std::mutex> l(lock_);
+            if (set_.adapter == wanted) gate_.step(ok ? &a : nullptr, set_.tx.on, set_.networks);
         }
         Sleep(50);
     }
     if (note) CancelMibChangeNotify2(note);
+    if (route) CancelMibChangeNotify2(route);
 }
 
 }  // namespace tw

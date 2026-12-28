@@ -11,7 +11,7 @@ namespace tw {
 
 struct Adapter {
     unsigned long index = 0;
-    uint32_t ip = 0;                      // ip in network byte order
+    uint32_t ip = 0, mask = 0, router = 0;  // network byte order. router: the gateway entered, 0: none
     std::wstring name, description, mac;  // mac: 12 hex digits, empty for the loopback adapter
     bool wifi = false, isVirtual = false, gateway = false, loopback = false;
 

@@ -43,6 +43,11 @@ std::vector<Adapter> adapters() {
         x.wifi = a->IfType == IF_TYPE_IEEE80211;
         x.loopback = a->IfType == IF_TYPE_SOFTWARE_LOOPBACK;
         x.gateway = a->FirstGatewayAddress != nullptr;
+        ConvertLengthToIpv4Mask(a->FirstUnicastAddress->OnLinkPrefixLength, (PULONG)&x.mask);
+        for (auto* g = a->FirstGatewayAddress; g; g = g->Next) {  // the lowest one, whatever their order is
+            const uint32_t v = ((sockaddr_in*)g->Address.lpSockaddr)->sin_addr.s_addr;
+            if (v && (!x.router || ntohl(v) < ntohl(x.router))) x.router = v;
+        }
         const std::wstring d = lower(x.description);
         for (const wchar_t* w : {L"virtual", L"hyper-v", L"vpn", L"tap", L"wintun", L"bluetooth"})
             if (d.find(w) != std::wstring::npos) x.isVirtual = true;

@@ -5,6 +5,7 @@
 #include <ws2tcpip.h>
 #include "settings.h"
 #include <shlobj.h>
+#include <algorithm>
 #include <map>
 #include <random>
 #pragma comment(lib, "ws2_32")
@@ -73,6 +74,32 @@ static uint32_t thisMachine() {
     uint32_t h = 2166136261u;
     for (const wchar_t* c = g; *c; ++c) h = (h ^ (uint32_t)*c) * 16777619u;
     return h ? h : 1;
+}
+
+uint64_t networkId(const std::string& facts) {
+    static const uint32_t here = thisMachine();
+    uint64_t h = 14695981039346656037ull;
+    for (char c : std::to_string(here) + " " + facts) h = (h ^ (uint8_t)c) * 1099511628211ull;
+    return h ? h : 1;
+}
+
+std::string today() {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char b[16];
+    sprintf_s(b, "%04d-%02d-%02d", t.wYear, t.wMonth, t.wDay);
+    return b;
+}
+
+void Settings::answer(KnownNetwork net, bool send) {
+    if (!net.id) return;
+    net.send = send;
+    net.seen = today();
+    networks.erase(std::remove_if(networks.begin(), networks.end(),
+                                  [&](const KnownNetwork& k) { return k.id == net.id; }),
+                   networks.end());
+    networks.insert(networks.begin(), net);
+    if (networks.size() > kMaxNetworks) networks.resize(kMaxNetworks);
 }
 
 // Up to 2.0 the number was calculated like this. Whoever upgrades keeps it.
@@ -239,8 +266,20 @@ bool Settings::load(const std::wstring& file) {
     if (!tx.session && !tx.base.empty()) tx.session = oldSession(*this);
     // Settings copied from another PC: two devices must never have the same number. 0: the app makes a new
     // one.
-    if (const std::wstring w = text(S, L"Machine"); !w.empty() && w != std::to_wstring(thisMachine()))
-        tx.session = 0;
+    const std::wstring machine = text(S, L"Machine");
+    const bool ourFile = machine.empty() || machine == std::to_wstring(thisMachine());
+    if (!ourFile) tx.session = 0;
+    for (size_t i = 1; ourFile && i <= kMaxNetworks; ++i) {
+        const std::wstring s = L"Network" + std::to_wstring(i);
+        KnownNetwork k;
+        k.id = wcstoull(text(s.c_str(), L"Id").c_str(), nullptr, 16);
+        if (!k.id) continue;
+        k.range = utf8(clean(text(s.c_str(), L"Range"), 20));
+        k.seen = utf8(clean(text(s.c_str(), L"Seen"), 10));
+        k.router = number(s.c_str(), L"Router", 0, 0, 1) == 1;
+        k.send = number(s.c_str(), L"Send", 0, 0, 1) == 1;
+        networks.push_back(k);
+    }
     return true;
 }
 
@@ -285,6 +324,17 @@ bool Settings::save(const std::wstring& file) const {
     num(L"CheckSeconds", tx.checkSeconds);
     line(L"Session", std::to_wstring(tx.session));
     line(L"Machine", std::to_wstring(thisMachine()));
+    i = 0;
+    for (const auto& k : networks) {
+        wchar_t id[20];
+        swprintf_s(id, L"%016llx", (unsigned long long)k.id);
+        t += L"\r\n[Network" + std::to_wstring(++i) + L"]\r\n";
+        line(L"Id", id);
+        line(L"Range", wide(k.range));
+        num(L"Router", k.router);
+        num(L"Send", k.send);
+        line(L"Seen", wide(k.seen));
+    }
     if (!listen.output.empty()) {
         t += L"\r\n[Listen]\r\n";
         line(L"Output", listen.output);

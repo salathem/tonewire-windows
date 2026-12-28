@@ -38,6 +38,17 @@ struct TxConfig {
     int port = 5004, bufferMs = 10, payload = 98, hops = 1, ptpDomain = 0, ptpPort = 319, checkSeconds = 12;
 };
 
+// A network in which the user has decided whether to send. Recognized by a check number, never by its real
+// data.
+struct KnownNetwork {
+    uint64_t id = 0;
+    std::string range, seen;  // 192.168.1.0/24 and 2027-01-31: only to show them
+    bool router = false, send = false;
+};
+
+constexpr size_t kMaxNetworks = 40;
+uint64_t networkId(const std::string& facts);  // different on every PC
+
 struct ListenConfig {                 // listening to single channels (app/listen.h)
     std::wstring output, outputName;  // id and name of the Windows output, empty: none chosen
     int db = -20;
@@ -50,10 +61,12 @@ struct Settings {
     std::vector<RxConfig> rx;
     TxConfig tx;
     ListenConfig listen;
+    std::vector<KnownNetwork> networks;  // the last seen first
 
     bool load(
         const std::wstring& file);  // what makes no sense is left out. false: cannot be read, nothing changed
     bool save(const std::wstring& file) const;
+    void answer(KnownNetwork net, bool send);  // remembers the answer for this network
     int freeInput(int streamChannels) const;  // first of enough free inputs next to each other, -1: none
 };
 
@@ -68,6 +81,7 @@ bool validTxBase(const std::string&
                      base);  // 239.x.x.x, away from announcements and from 239.200, where some consoles send
 std::string randomTxBase();
 std::string nthGroup(const std::string& base, int n);
+std::string today();
 int txStreams(int channels);
 int txStreamChannels(int channels);
 uint32_t randomSession();

@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 #include "../core/settings.h"
+#include "gate.h"
 #include "ptp.h"
 #include "sap.h"
 
@@ -29,7 +30,7 @@ public:
 
     ~Sender() { stop(); }
 
-    void start(Shared* s, const PtpListener* ptp, const Browser* browser);  // starts idle
+    void start(Shared* s, const PtpListener* ptp, const Browser* browser, const Gate* gate);  // starts idle
     void stop();
     void configure(const Settings& set);  // any time; restarts sending only if something changed that matters
     std::string description(int stream) const;  // SDP of a running stream, empty if there is none
@@ -58,7 +59,8 @@ private:
 
     static Plan planOf(const Settings& set);
     void care();  // slow part: adapter, free address, announcements
-    void run(Plan plan, std::vector<unsigned long long> sockets);
+    void run(Plan plan, std::vector<unsigned long long> sockets, uint32_t ip);
+    void meter(Reader& reader, int64_t& n, int channels);  // levels as long as nothing is sent
     uint32_t occupied(const Plan& p, uint32_t ip);
     bool pause(int ms);  // false: stop or new plan
     void announce(const Plan& p, uint32_t ip, unsigned long index, bool end);
@@ -66,6 +68,7 @@ private:
     Shared* s_ = nullptr;
     const PtpListener* ptp_ = nullptr;
     const Browser* browser_ = nullptr;
+    const Gate* gate_ = nullptr;
     std::thread careThread_, runThread_;
     std::atomic<bool> quit_{false}, runQuit_{false};
     std::atomic<uint64_t> stuck_{0}, leftOut_{0};

@@ -1,7 +1,11 @@
 # Changelog
 
-## 2.5.1 (not released yet)
+## 2.6.0
 
+- **Asks in each new network before it sends.** Until you answer, neither sound nor announcements go out, and receiving goes on. Tonewire remembers the answer. After this update it asks once, also at home.
+- The settings list the known networks under "More …". Each answer can be changed or forgotten there.
+- After the PC was asleep, and after the cable was out for more than a minute, Tonewire recognizes the network first and sends only then.
+- The ports for the clock (319 and 320) are only open in networks where Tonewire sends.
 - The installer says what it changes on the computer before it starts.
 
 ## 2.5.0

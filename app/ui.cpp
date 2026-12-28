@@ -59,6 +59,9 @@ enum {
     ID_D_MS = 150,
     ID_D_FIRST,
     ID_D_SECOND,
+    ID_HERE = 160,
+    ID_NOT_HERE,
+    ID_NETWORKS,
     ID_LABEL = 200,
     ID_BAR = 1000
 };
@@ -66,7 +69,7 @@ enum {
 enum { M_SHOW = 201, M_LOG, M_QUIT };
 
 enum Page { MAIN, SETUP, BYHAND };
-enum class Kind { Button, Accent, Drop, Switch, Head, Bar, Label, Hint, Field };
+enum class Kind { Button, Small, Accent, Drop, Switch, Head, Bar, Label, Hint, Field };
 constexpr double kEdge = 16, kPad = 12, kStep = 21, kPageWidth = 428;
 constexpr double kZoom =
     1.28;  // a quarter larger than the common window, which looked too small on a large screen
@@ -113,6 +116,9 @@ struct Seen {
 
 Sender::Counts g_seenTx{};  // what somebody has already looked at
 bool g_played = false;      // a program has played into the card since Tonewire started
+Question g_question = Question::None;  // what the buttons in the field for sending are about
+uint64_t g_asked = 0;                  // and the network they mean
+bool g_txShown = false;                // how the switch for sending stood when the settings were opened
 int g_pick = -1;            // tests: which line of the next menu is chosen
 
 int S(double x) { return (int)std::lround(x * g_dpi); }
@@ -176,7 +182,7 @@ Spot spot(const Geo& g, int side, int c) {
 }
 
 double setupHeight() {
-    return g_page == BYHAND ? 210 : g_more ? 396 : 262;
+    return g_page == BYHAND ? 210 : g_more ? 432 : 262;
 }  // of the field on the pages for settings
 
 void pageSize(double& w, double& h) {
@@ -312,6 +318,7 @@ void send(bool on) {
     Settings s = g_app.set;
     if (s.tx.on == on) return;
     s.tx.on = on;
+    if (on) g_app.agree(true);
     if (g_app.update(s)) note(on ? tr(L"Sending switched on") : tr(L"Sending switched off"));
     tick();
 }
@@ -423,7 +430,7 @@ std::vector<Bar> bars() {
         b.first = i * per;
         b.count = per;
         b.name = txStreamName(s.name, g.n, i);
-        b.light = out.light;
+        b.light = out.question == Question::None ? out.light : Light::Grey;
         b.says = b.name + L": " + out.title;
         put(b);
     }
@@ -866,6 +873,58 @@ void openDetail(HWND at, int side, int stream, bool light) {
 // ---------------------------------------------------------------- Pages for settings
 void showPage(Page p);
 
+std::wstring day(const std::string& t) {  // as Windows writes it
+    SYSTEMTIME d{};
+    wchar_t b[40] = L"";
+    if (sscanf_s(t.c_str(), "%hu-%hu-%hu", &d.wYear, &d.wMonth, &d.wDay) != 3 ||
+        !GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &d, nullptr, b, 40, nullptr))
+        return wide(t);
+    return b;
+}
+
+bool refusedHere() {
+    const uint64_t here = g_app.here().net.id;
+    for (const auto& k : g_app.set.networks)
+        if (k.id == here) return !k.send;
+    return false;
+}
+
+void fillNetworks() {
+    const size_t n = g_app.set.networks.size();
+    setText(item(ID_NETWORKS),
+            n == 1 ? std::wstring(tr(L"1 network")) : format(tr(L"%d networks"), (int)n));
+    const bool on = g_app.set.tx.on && !refusedHere();
+    const HWND w = item(ID_TXON);
+    if ((Button_GetCheck(w) == BST_CHECKED) == g_txShown)  // not yet touched
+        Button_SetCheck(w, on ? BST_CHECKED : BST_UNCHECKED);
+    g_txShown = on;
+}
+
+// The networks in which there was an answer, and one of them.
+void chooseNetwork(HWND under) {
+    const auto all = g_app.set.networks;
+    const uint64_t here = g_app.here().net.id;
+    std::vector<Line> l;
+    for (const auto& k : all)
+        l.push_back({wide(k.range) + (k.router ? L"" : tr(L", no router")) +
+                         (k.id == here ? tr(L" (here)") : L"") + L"\t" +
+                         (k.send ? tr(L"send") : tr(L"do not send")) + L", " + day(k.seen)});
+    if (all.empty()) l.push_back({tr(L"No answer yet. Tonewire asks in each new network."), false});
+    const int i = popup(under, l);
+    if (i < 0 || i >= (int)all.size()) return;
+    const KnownNetwork& k = all[(size_t)i];
+    l = {{tr(L"Send"), true, k.send}, {tr(L"Do not send"), true, !k.send}, {tr(L"Forget"), true, false, true}};
+    if (!k.router)
+        l.push_back({tr(L"Counts for all networks without a router in which this PC has the same address"),
+                     false, false, true});
+    const int what = popup(under, l);
+    if (what == 2)
+        g_app.forget(k);
+    else if ((what == 0 && !k.send) || (what == 1 && k.send))
+        g_app.decide(k, what == 0);
+    fillNetworks();
+}
+
 void fillSetup() {
     const Settings& s = g_app.set;
     SetWindowTextW(item(ID_NAME), s.name.c_str());
@@ -901,7 +960,8 @@ void fillSetup() {
         at = (int)t.size() - 1;
     }
     fillDrop(ID_ADAPTER, t, std::max(0, at));
-    Button_SetCheck(item(ID_TXON), s.tx.on ? BST_CHECKED : BST_UNCHECKED);
+    g_txShown = Button_GetCheck(item(ID_TXON)) == BST_CHECKED;
+    fillNetworks();
     SetWindowTextW(item(ID_BUFFER), std::to_wstring(s.bufferMs).c_str());
     SetWindowTextW(item(ID_TXMS), std::to_wstring(s.tx.bufferMs).c_str());
     SetWindowTextW(item(ID_ADDRESS), wide(s.tx.base).c_str());
@@ -915,7 +975,7 @@ bool askPause(const Settings& next, const std::wstring& before) {
         for (const auto& r : sh->rx)
             if (r.channels && r.state >= RX_SILENT) receiving = true;
     const uint32_t tx = sh ? sh->txState.load() : (uint32_t)TX_OFF;
-    const bool sending = tx == TX_WAIT_CLOCK || tx == TX_OWN_CLOCK || tx == TX_IN_SYNC;
+    const bool sending = sendsNow(tx);
     Adapter a, b;
     const bool same =
         next.adapter == g_app.set.adapter ||
@@ -955,7 +1015,9 @@ void takeSetup(bool asked = false) {
     s.channels = 2 << std::max(0, g_drop[ID_SIZE].at);
     if (const int a = g_drop[ID_ADAPTER].at; a >= 0 && a < (int)g_adapterId.size())
         s.adapter = g_adapterId[(size_t)a];
-    s.tx.on = Button_GetCheck(item(ID_TXON)) == BST_CHECKED;
+    // In a network where the answer was no, the switch is off. Leaving it there changes nothing elsewhere.
+    const bool on = Button_GetCheck(item(ID_TXON)) == BST_CHECKED, turned = on != g_txShown;
+    if (turned) s.tx.on = on;
     s.bufferMs = _wtoi(textOf(ID_BUFFER).c_str());
     s.tx.bufferMs = _wtoi(textOf(ID_TXMS).c_str());
     s.tx.base = utf8(textOf(ID_ADDRESS));
@@ -993,9 +1055,11 @@ void takeSetup(bool asked = false) {
             takeSetup(true);
         return;
     }
-    const bool resized = s.channels != g_app.set.channels, sends = s.tx.on != g_app.set.tx.on;
+    const bool resized = s.channels != g_app.set.channels, sends = s.tx.on != g_app.set.tx.on,
+               moved = s.adapter != g_app.set.adapter;
     s.ready = true;
     if (!g_app.update(s)) return;
+    if (on && (turned || moved)) g_app.agree(turned);
     if (sends) note(s.tx.on ? tr(L"Sending switched on") : tr(L"Sending switched off"));
     note(format(tr(L"Settings: %d channels, latency of receiving %d ms, sending %d ms, port %ls, sending "
                    L"address %hs"),
@@ -1063,6 +1127,9 @@ UINT dpiOf(HWND w) {
     return big.empty() ? GetDpiForWindow(w) : (UINT)_wtoi(big.c_str());
 }
 
+// With a question below it, the button with the light is shorter.
+double headHeight(int side) { return side == SENT && g_question != Question::None ? 36 : 59; }
+
 void arrange(const RECT* at = nullptr) {  // at: where Windows wants the window after a change of the scale
     const HWND w = g_app.window;
     double b, h;
@@ -1089,7 +1156,13 @@ void arrange(const RECT* at = nullptr) {  // at: where Windows wants the window 
             i.x = fieldX(g, id - ID_HEAD) + 6;
             i.y = kEdge + 7;
             i.b = g.fieldW - 12;
-            i.h = 59;
+            i.h = headHeight(id - ID_HEAD);
+        }
+        if (id == ID_HERE || id == ID_NOT_HERE) {
+            i.x = kEdge + kPad + (id == ID_HERE ? 0 : 86);
+            i.y = kEdge + 47;
+            i.b = 82;
+            i.h = 20;
         }
         if (id == ID_HEAR) {
             i.x = 105;
@@ -1150,6 +1223,8 @@ void showPage(Page p) {
     for (auto& i : g_item) {
         const int id = GetDlgCtrlID(i.w);
         bool on = i.page == p && (!i.more || g_more);
+        if (id == ID_HERE) on = p == MAIN && g_question != Question::None;
+        if (id == ID_NOT_HERE) on = p == MAIN && g_question == Question::New;
         if (id == ID_OK_ || id == ID_CANCEL_) on = p != MAIN && (id == ID_OK_ || g_app.set.ready);
         ShowWindow(i.w, on ? SW_SHOW : SW_HIDE);
     }
@@ -1162,6 +1237,25 @@ void showPage(Page p) {
     } else
         SetFocus(item(p == SETUP ? ID_NAME : ID_H_GROUP));
     tick();
+}
+
+// "Send here?" with its buttons, in the place of the second line of numbers.
+void showQuestion() {
+    const Status z = g_app.sending();
+    const uint64_t net = z.question == Question::None ? 0 : g_app.here().net.id;
+    if (z.question == g_question && net == g_asked) return;
+    g_question = z.question;
+    g_asked = net;
+    const HWND yes = item(ID_HERE), no = item(ID_NOT_HERE), head = item(ID_HEAD + SENT);
+    if ((g_question == Question::None && GetFocus() == yes) ||
+        (g_question != Question::New && GetFocus() == no))
+        SetFocus(head);
+    SetWindowTextW(yes, g_question == Question::Refused ? tr(L"Send here …") : tr(L"Send here"));
+    ShowWindow(yes, g_question != Question::None ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(no, g_question == Question::New ? SW_SHOWNA : SW_HIDE);
+    SetWindowPos(head, nullptr, 0, 0, S(geo().fieldW - 12), S(headHeight(SENT)),
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    for (HWND h : {yes, no}) InvalidateRect(h, nullptr, FALSE);
 }
 
 void build() {
@@ -1187,6 +1281,12 @@ void build() {
     add(Kind::Head, L"", ID_HEAD + RECEIVED, MAIN, false, 0, 0, 1, 1);
     add(Kind::Head, L"", ID_HEAD + SENT, MAIN, false, 0, 0, 1, 1);
     SetWindowPos(item(ID_HEAD + SENT), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    HWND last = item(ID_HEAD + SENT);
+    for (HWND h : {add(Kind::Small, tr(L"Send here"), ID_HERE, MAIN, false, 0, 0, 1, 1),
+                   add(Kind::Small, tr(L"Not here"), ID_NOT_HERE, MAIN, false, 0, 0, 1, 1)}) {
+        SetWindowPos(h, last, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        last = h;
+    }
     add(Kind::Drop, L"", ID_HEAR, MAIN, false, 0, 0, 1, 1);
     const HWND v =
         CreateWindowExW(0, TRACKBAR_CLASSW, tr(L"Volume for listening"),
@@ -1234,6 +1334,8 @@ void build() {
     add(Kind::Field, L"", ID_ADDRESS, SETUP, true, x, 378, 150, 26);
     add(Kind::Button, tr(L"New address"), ID_DICE, SETUP, true, x + 158, 377, 102, 28);
     hint(tr(L"One stream for 8 channels, each with the next address."), x, 409, b, true);
+    row(tr(L"Known networks"), 436, true);
+    add(Kind::Drop, L"", ID_NETWORKS, SETUP, true, x, 436, 150, 26);
     // By hand
     row(tr(L"Address"), 60, false, BYHAND);
     add(Kind::Field, L"", ID_H_GROUP, BYHAND, false, x, 60, 180, 26);
@@ -1316,6 +1418,10 @@ void drawHead(Canvas& c, int side, bool hot) {
                {L" \u00B7 ", k.quiet},
                count(tr(L"lost"), lost, newLost, L"")};
     }
+    if (side == SENT && g_question != Question::None) {
+        c.text(x, 23, w, 16, z.title, 10.5, g_question == Question::New ? kOrange : k.quiet);
+        return;
+    }
     pieces(c, x, 24, w, 16, one, 10.5, pale);
     if (z.tell)
         c.text(x, 39, w, 16, z.light == Light::Orange && !z.text.empty() ? z.title + L". " + z.text : z.title,
@@ -1328,6 +1434,7 @@ void drawBar(Canvas& c, const Bar& b, bool hot) {
     const Look& k = g_look;
     const double w = b.count * kStep - 3;
     const bool bad = b.light == Light::Orange;
+    const double pale = b.light == Light::Grey ? 0.35 : 1;
     if (b.stream < 0) {
         if (hot) c.box(0, 0, w, 18, 5, k.bar);
         c.frame(0, 0, w, 18, 5, k.link, true);
@@ -1341,7 +1448,7 @@ void drawBar(Canvas& c, const Bar& b, bool hot) {
           bad   ? kOrange
           : hot ? (k.dark ? RGB(0x48, 0x48, 0x48) : RGB(0xe3, 0xe3, 0xe3))
                 : k.bar,
-          bad ? (hot ? 0.38 : 0.25) : 1);
+          bad ? (hot ? 0.38 : 0.25) : hot ? 1 : pale);
     double x = b.count == 1 ? w / 2 : 11;
     if (b.count > 1 && b.count < 4)
         x -= std::min(
@@ -1350,16 +1457,16 @@ void drawBar(Canvas& c, const Bar& b, bool hot) {
     if (bad)
         c.sign(x - 6, 0, 12, 18, symbol::Warning, 10.5, kOrange);
     else if (b.count < 4)
-        c.dot(x, 9, 3, colour(b.light));
+        c.dot(x, 9, 3, colour(b.light), pale);
     else {
-        c.dot(x, 9, 5, colour(b.light));
+        c.dot(x, 9, 5, colour(b.light), pale);
         if (b.light == Light::Green) c.sign(x - 5, 0, 10, 18, symbol::Tick, 6.5, k.field);
     }
     if (b.count == 1) return;
     x += b.count < 4 && !bad ? 6 : 9;
     const double end = b.count > 5 ? w - 21 : w - 2;
-    c.text(x, 0, end - x, 18, b.name, b.count < 4 ? 9.5 : 10.5, k.text, true);
-    if (b.count > 5) c.sign(w - 20, 0, 14, 18, symbol::More, 10, k.quiet);
+    c.text(x, 0, end - x, 18, b.name, b.count < 4 ? 9.5 : 10.5, k.text, true, At::Left, pale);
+    if (b.count > 5) c.sign(w - 20, 0, 14, 18, symbol::More, 10, k.quiet, pale);
 }
 
 void drawChannels(Canvas& c, int side) {
@@ -1454,7 +1561,9 @@ void paint(Canvas& c) {
 COLORREF behind(HWND w) {
     return GetParent(w) == g_detail.w ? g_look.control
            : g_page == MAIN
-               ? (g_kind[w] == Kind::Head || g_kind[w] == Kind::Bar ? g_look.field : g_look.window)
+               ? (g_kind[w] == Kind::Head || g_kind[w] == Kind::Bar || g_kind[w] == Kind::Small
+                      ? g_look.field
+                      : g_look.window)
            : GetDlgCtrlID(w) == ID_OK_ || GetDlgCtrlID(w) == ID_CANCEL_ ? g_look.window
                                                                         : g_look.field;
 }
@@ -1512,8 +1621,8 @@ void drawControl(HWND w, HDC d, UINT state) {
         c.box(0, 0, b, h, 4, hot || down ? k.hover : k.control);
         c.frame(0, 0, b, h, 4, k.line);
         const bool drop = kind == Kind::Drop;
-        c.text(drop ? 9 : 4, 0, b - (drop ? 32 : 8), h, t, 12, down ? k.quiet : k.text, false,
-               drop ? At::Left : At::Middle, pale);
+        c.text(drop ? 9 : 4, 0, b - (drop ? 32 : 8), h, t, kind == Kind::Small ? 11 : 12,
+               down ? k.quiet : k.text, false, drop ? At::Left : At::Middle, pale);
         if (drop) c.sign(b - 22, 0, 16, h, symbol::Down, 8, k.quiet);
     }
     if ((state & CDIS_FOCUS) && !(SendMessageW(w, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
@@ -1603,6 +1712,16 @@ void command(int id) {
             send(true);
         else
             chooseStream(b.w);
+        return;
+    }
+    if (id == ID_HERE || id == ID_NOT_HERE) {
+        // Only for the network the question was about: it may have changed since.
+        if (const Here h = g_app.here(); h.net.id && h.net.id == g_asked) g_app.decide(h.net, id == ID_HERE);
+        tick();
+        return;
+    }
+    if (id == ID_NETWORKS) {
+        chooseNetwork(item(id));
         return;
     }
     if (g_drop.count(id)) {
@@ -1902,6 +2021,7 @@ void tick() {
         for (const auto& c : s->client)
             if (c.pid && c.plays && msNow() - c.seen < 2000) g_played = true;
     if (!IsWindowVisible(g_app.window) || IsIconic(g_app.window) || g_page != MAIN) return;
+    showQuestion();
     showBars();
     for (int side : {RECEIVED, SENT}) {
         const HWND h = item(ID_HEAD + side);

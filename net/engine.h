@@ -7,6 +7,7 @@
 #include <thread>
 #include <vector>
 #include "../core/settings.h"
+#include "gate.h"
 #include "ptp.h"
 #include "receiver.h"
 #include "sap.h"
@@ -32,9 +33,12 @@ public:
 
     std::string sendPlace() const { return sender_.place(); }
 
+    Here here() const { return gate_.here(); }  // the network, and whether to send in it
+
 private:
     void watch();  // looks after the network adapter
     SharedMemory memory_;
+    Gate gate_;
     Receiver receiver_;
     Sender sender_;
     PtpListener ptp_;

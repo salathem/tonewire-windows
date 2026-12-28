@@ -12,6 +12,7 @@ Every case has its own group, port and shared memory, so cases can run at the sa
 LATENCY sets the default latency in ms (20), OUT the build folder (build).
 One line per case; logs are in <OUT>/runs/<case>/.
 """
+import ctypes
 import os
 import re
 import select
@@ -89,6 +90,8 @@ class Run:
                 lines.append(f"Session={x['session']}")
             if "ms" in x:
                 lines.append(f"BufferMs={x['ms']}")
+        for i, (key, (area, router, on)) in enumerate(cfg.get("nets", {}).items(), 1):
+            lines += [f"[Network{i}]", f"Id={key}", f"Range={area}", f"Router={router}", f"Send={on}"]
         new = os.path.join(self.dir, "new.ini")
         with open(new, "w") as f:
             f.write("\n".join(lines) + "\n")
@@ -1033,6 +1036,175 @@ def off_on(n, num):
     return found[-1] == "own clock" and "checking" in found[found.index("off"):], dict(states=found)
 
 
+class Lan:
+    """A pretended network (net/gate.cpp) and a watcher that counts what really goes out.
+
+    The app still uses 127.0.0.1, but believes it is in the network that the file describes.
+    """
+
+    HOME, AWAY = "a0b0c0d0e0f0", "a0b0c0d0e0f1"
+
+    def __init__(self, app):
+        self.app = app
+        self.file = os.path.join(app.dir, "network.txt")
+        app.env["TONEWIRE_NETWORK"] = self.file
+        app.settings["tx"]["resume"] = 0
+        app.settings["name"] = os.path.basename(app.dir)
+        app.save()
+        x = app.settings["tx"]
+        self.sockets = [join_socket(x["g"], x["p"]), join_socket("239.255.255.255", 9875)]
+        self.name = app.settings["name"].encode()
+        self.sound, self.words, self.goodbyes = [], [], []
+        self.quit = False
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        while not self.quit:
+            for s in select.select(self.sockets, [], [], 0.05)[0]:
+                d, now = s.recv(4096), time.time()
+                if s is self.sockets[0]:
+                    self.sound.append(now)
+                elif self.name in d:
+                    (self.goodbyes if d[0] & 4 else self.words).append(now)
+
+    def set(self, router="", gateway="10.9.8.1", link=1, ip="10.9.8.7"):
+        with open(self.file, "w") as f:
+            f.write(f"link={link} ip={ip}/24 gateway={gateway if router else ''} router={router}")
+        return time.time()
+
+    def answer(self, console, send):
+        """As a click on "Send here" or "Not here": writes the answer for the network the app is in."""
+        found = re.findall(r"network: ([0-9a-f]{16}) (\S+) (no )?router", text(console))[-1]
+        self.app.settings.setdefault("nets", {})[found[0]] = (found[1], int(not found[2]), int(send))
+        self.app.save()
+        return time.time()
+
+    def ptp_open(self):
+        """Has the app opened the ports for the clock?"""
+        with udp() as s:
+            try:
+                s.bind(("127.0.0.1", self.app.settings["tx"]["ptp"]))
+                return False
+            except OSError:
+                return True
+
+    def after(self, t):
+        """What went out after this moment: packets, and how long the last one took."""
+        late = [x - t for x in self.sound + self.words + self.goodbyes if x > t]
+        return len(late), round(max(late, default=0), 2)
+
+    def stop(self):
+        self.quit = True
+        self.thread.join()
+
+
+def last_state(p):
+    return re.findall(r"sending: (.*)", text(p))[-1]
+
+
+def network_ask(n, num):
+    """A new network: nothing goes out before the yes. Another router: nothing goes out any more."""
+    app = Run(n, num, channels=0, send=num)
+    lan = Lan(app)
+    lan.set(Lan.HOME)
+    rx = app.receiver(60)
+    app.wait(rx, "sending: new network")
+    time.sleep(3)
+    before, closed = lan.after(0)[0], not lan.ptp_open()
+    lan.answer(rx, True)
+    app.wait(rx, "sending: own clock")
+    time.sleep(2)
+    listened = "checking" in text(rx)
+    sent, opened, words = len(lan.sound), lan.ptp_open(), len(lan.words)
+    t = lan.set(Lan.AWAY)
+    time.sleep(4)
+    rest, state, shut = lan.after(t), last_state(rx), not lan.ptp_open()
+    t = lan.answer(rx, False)
+    time.sleep(3)
+    refused = lan.after(t)[0] == 0 and last_state(rx) == "not here" and not lan.ptp_open()
+    lan.set(Lan.HOME)
+    time.sleep(1)
+    t = time.time()
+    time.sleep(4.5)
+    back = lan.after(t)[0]
+    app.finish()
+    lan.stop()
+    ok = (before == 0 and closed and listened and sent > 1500 and opened and words and rest[1] < 0.25
+          and not lan.goodbyes and state == "new network" and shut and refused and back > 1000)
+    return ok, dict(before=before, sent=sent, after_change=rest, state=state, refused=refused, back=back)
+
+
+def network_no(n, num):
+    """The user says no while it sends: it says goodbye to the network, and then nothing more."""
+    app = Run(n, num, channels=0, send=num)
+    lan = Lan(app)
+    lan.set("")  # a cable from computer to computer
+    rx = app.receiver(60)
+    app.wait(rx, "sending: new network")
+    lan.answer(rx, True)
+    app.wait(rx, "sending: own clock")
+    time.sleep(2)
+    t = lan.answer(rx, False)
+    time.sleep(4)
+    count, last = lan.after(t)
+    app.finish()
+    lan.stop()
+    return (len(lan.goodbyes) >= 3 and last < 0.8 and last_state(rx) == "not here",
+            dict(goodbyes=len(lan.goodbyes), packets=count, last=last))
+
+
+def network_cable(n, num):
+    """Cable out for a moment, then in again: goes on at once. In a new place: not one packet."""
+    app = Run(n, num, channels=0, send=num)
+    lan = Lan(app)
+    lan.set(Lan.HOME)
+    rx = app.receiver(60)
+    app.wait(rx, "sending: new network")
+    lan.answer(rx, True)
+    app.wait(rx, "sending: own clock")
+    time.sleep(2)
+    t = lan.set(Lan.HOME, link=0)
+    time.sleep(3)
+    out = lan.after(t)
+    t = lan.set(Lan.HOME)
+    time.sleep(4)
+    again = min((x - t for x in lan.sound if x > t), default=99)
+    lan.set(Lan.HOME, link=0)
+    time.sleep(1)
+    t = lan.set(Lan.AWAY, ip="10.9.8.9")
+    time.sleep(4)
+    new = lan.after(t)
+    app.finish()
+    lan.stop()
+    return (out[1] < 0.25 and again < 1 and new[0] == 0 and last_state(rx) == "new network",
+            dict(after_pull=out, again=round(again, 2), elsewhere=new[0]))
+
+
+def network_sleep(n, num):
+    """The computer sleeps and wakes up elsewhere: the first packet must already be held back."""
+    app = Run(n, num, channels=0, send=num)
+    lan = Lan(app)
+    lan.set(Lan.HOME)
+    rx = app.receiver(60)
+    app.wait(rx, "sending: new network")
+    lan.answer(rx, True)
+    app.wait(rx, "sending: own clock")
+    time.sleep(2)
+    h = ctypes.windll.kernel32.OpenProcess(0x800, False, rx.pid)
+    ctypes.windll.ntdll.NtSuspendProcess(ctypes.c_void_p(h))
+    time.sleep(4)
+    lan.set(Lan.AWAY)
+    t = time.time()
+    ctypes.windll.ntdll.NtResumeProcess(ctypes.c_void_p(h))
+    ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
+    time.sleep(4)
+    new = lan.after(t)
+    app.finish()
+    lan.stop()
+    return new[0] == 0 and last_state(rx) == "new network", dict(after_waking=new, sent=len(lan.sound))
+
+
 def stale_audio(n, num):
     """A program with 16 channels dies, one with 8 goes on, the card has 16 again.
 
@@ -1389,6 +1561,10 @@ CASES = {
     "latency_live_change": lambda n, i: latency_per_stream(n, i, 25),
     "stream_moves": stream_moves,
     "stream_stays": stream_stays,
+    "network_ask": network_ask,
+    "network_no": network_no,
+    "network_cable": network_cable,
+    "network_sleep": network_sleep,
 }
 
 

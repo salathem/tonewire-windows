@@ -74,6 +74,23 @@ bool App::update(Settings s, bool silent) {
     return true;
 }
 
+void App::decide(const KnownNetwork& net, bool send) {
+    Settings s = set;
+    s.answer(net, send);
+    s.tx.lastUsed.clear();  // listen first, wherever it sent before
+    if (update(s))
+        note((send ? tr(L"Sending allowed in this network: ") : tr(L"No sending in this network: ")) +
+             wide(net.range));
+}
+
+void App::forget(const KnownNetwork& net) {
+    Settings s = set;
+    s.networks.erase(std::remove_if(s.networks.begin(), s.networks.end(),
+                                    [&](const KnownNetwork& k) { return k.id == net.id; }),
+                     s.networks.end());
+    if (update(s)) note(tr(L"Network forgotten: ") + wide(net.range));
+}
+
 std::wstring App::programs() const {
     const Shared* s = shared();
     std::wstring t;
@@ -214,12 +231,29 @@ Status App::sending() const {
                     tr(L". Tonewire checks again every 30 seconds. Or take a new address under “Change "
                        L"settings …”, “More …”."),
                 true};
-    if (s->txForeign && tx >= TX_WAIT_CLOCK)
+    if (s->txForeign && sendsNow(tx))
         return {Light::Orange, tr(L"Someone else uses the address"),
                 tr(L"The device ") + address(s->txForeign) +
                     tr(L" announces our sending address, too. Take a new address under “Change settings …”, "
                        L"“More …”."),
                 true};
+    if (tx == TX_RECOGNIZING)
+        return {Light::Yellow, tr(L"Recognizing the network"),
+                tr(L"Tonewire only sends in networks where it was allowed to."), true};
+    if (tx == TX_ASK) {
+        const KnownNetwork net = here().net;
+        return {Light::Orange, tr(L"New network: send here?"),
+                format(tr(L"Nothing goes out before the answer. In a network with other people's devices, "
+                          L"ask them first. Tonewire remembers the answer for this network (%hs)."),
+                       net.range.c_str()) +
+                    (net.router ? L"" : tr(L" It counts for all networks without a router in which this PC "
+                                           L"has the same address.")),
+                true, Question::New};
+    }
+    if (tx == TX_REFUSED)
+        return {Light::Grey, tr(L"Off in this network"),
+                tr(L"Nothing goes out here, because the answer was “Not here”. Receiving goes on."), true,
+                Question::Refused};
     const std::wstring idle =
         programs().empty() ? tr(L" No program uses the card yet, so silence is sent.") : L"";
     if (tx == TX_IN_SYNC)
@@ -246,6 +280,7 @@ Status App::status() const {
     if (out.light == Light::Orange) return out;
     if (in.light == Light::Orange) return in;
     if (!set.tx.on) return set.rx.empty() ? Status{Light::Grey, in.title, in.text} : in;
+    if (out.question == Question::Refused) return set.rx.empty() ? out : in;
     if (set.rx.empty() || out.light == Light::Yellow) return out;
     if (in.light == Light::Yellow) return in;
     return {Light::Green,
@@ -432,6 +467,28 @@ static void followStreams() {
     }
 }
 
+// Which network this is, and what the user has already said about it.
+static void followNetwork() {
+    static int64_t again = 0;
+    App& a = g_app;
+    const Here h = a.here();
+    if (a.agreed) {
+        if (h.net.id) {
+            a.agreed = 0;
+            if (h.verdict == Verdict::Ask || (h.verdict == Verdict::Refused && a.agreedAgain))
+                a.decide(h.net, true);
+            return;
+        }
+        // Not for a network that comes later.
+        if (h.verdict != Verdict::Recognizing || !a.set.tx.on || msNow() - a.agreed > 90000) a.agreed = 0;
+    }
+    if (h.net.id && h.verdict != Verdict::Ask && h.net.seen != today() && msNow() >= again) {
+        Settings k = a.set;
+        k.answer(h.net, h.net.send);
+        if (!a.update(k, true)) again = msNow() + 60000;
+    }
+}
+
 static void CALLBACK timer(HWND, UINT, UINT_PTR, DWORD) {
     static int n = 0;
     static uint64_t before = 0;
@@ -461,6 +518,7 @@ static void CALLBACK timer(HWND, UINT, UINT_PTR, DWORD) {
             if (!g_app.update(k, true)) again = msNow() + 60000;
         }
     }
+    followNetwork();
     tick();
 }
 

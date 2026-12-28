@@ -5,6 +5,7 @@
 // saving?
 #include "../net/follow.h"
 #include "../app/listen.h"
+#include "../net/gate.h"
 #include "../net/sender.h"
 #include <cmath>
 #include <cstdio>
@@ -15,6 +16,179 @@ static int g_bad = 0;
 static void check(bool ok, const char* what) {
     printf("%s  %s\n", ok ? "GOOD" : "BAD ", what);
     if (!ok) ++g_bad;
+}
+
+// A computer that is carried from network to network. Time passes in steps of 50 ms.
+struct Trip {
+    Judge judge;
+    Settings s;
+    Facts f;
+    int64_t now = 5000000;
+    bool answers = true;  // the router has been asked since the last change
+    Here here;
+
+    static constexpr uint32_t ip(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+        return a | b << 8 | c << 16 | d << 24;
+    }
+
+    void plug(uint32_t own, uint32_t gateway, const char* router) {
+        f.link = true;
+        f.ip = own;
+        f.mask = ip(255, 255, 255, 0);
+        f.gateway = gateway;
+        f.router = router;
+    }
+
+    Verdict pass(int64_t ms) {
+        for (const int64_t end = now + ms; now < end;) {
+            now += 50;
+            if (answers) f.round = judge.round();
+            here = judge.step(f, s.networks, now);
+        }
+        return here.verdict;
+    }
+
+    void answer(bool send) { s.answer(here.net, send); }
+
+    void pull() { f.link = false; }
+
+    void restart() { judge = {}; }
+};
+
+static void networks() {
+    constexpr uint32_t me = Trip::ip(192, 168, 1, 20), gate = Trip::ip(192, 168, 1, 1);
+    const char *home = "a0b0c0d0e0f0", *away = "a0b0c0d0e0f1", *shared = "00005e000107";
+    using V = Verdict;
+    {
+        Trip t;
+        t.plug(me, gate, home);
+        const bool asks = t.pass(100) == V::Ask && t.here.net.router && t.here.net.range == "192.168.1.0/24";
+        t.answer(true);
+        const bool sends = t.pass(50) == V::Allowed;
+        t.restart();
+        const bool again = t.pass(100) == V::Allowed;
+        t.restart();
+        t.plug(me, gate, away);
+        const bool other = t.pass(100) == V::Ask;
+        t.answer(false);
+        const bool refused = t.pass(50) == V::Refused;
+        t.plug(me, gate, home);
+        check(asks && sends && again && other && refused && t.pass(50) == V::Allowed,
+              "network: asks once in each, the same addresses with another router are another network");
+    }
+    {
+        Trip t;
+        t.plug(me, gate, "");
+        const bool waits = t.pass(59900) == V::Recognizing;
+        check(waits && t.pass(200) == V::Ask && !t.here.net.router,
+              "network: the router does not answer: wait, and after a minute it counts as none");
+    }
+    {
+        Trip t;
+        t.plug(me, 0, "");
+        const bool waits = t.pass(4900) == V::Recognizing, asks = t.pass(200) == V::Ask;
+        t.answer(true);
+        const bool sends = t.pass(50) == V::Allowed;
+        t.plug(me, gate, "");
+        const bool stays = t.pass(500) == V::Allowed;
+        t.plug(me, gate, away);
+        const bool stops = t.pass(50) == V::Ask;
+        t.restart();
+        check(waits && asks && sends && stays && stops && t.pass(100) == V::Ask,
+              "network: a yes without a router says nothing about one with a router");
+    }
+    {
+        Trip t;
+        t.plug(me, gate, home);
+        t.pass(100);
+        t.answer(true);
+        t.pass(100);
+        t.pull();
+        const bool out = t.pass(59000) == V::NoLink;
+        t.answers = false;  // the router has not been asked yet
+        t.plug(me, gate, home);
+        const bool atOnce = t.pass(50) == V::Allowed;
+        t.answers = true;
+        const bool goesOn = t.pass(1000) == V::Allowed;
+        t.pull();
+        t.pass(5000);
+        t.answers = false;
+        t.plug(me, gate, away);
+        t.pass(1000);
+        t.answers = true;
+        check(out && atOnce && goesOn && t.pass(50) == V::Ask,
+              "network: cable out for a moment: goes on, and stops as soon as another router answers");
+        t.plug(me, gate, home);
+        t.pass(1000);
+        t.pull();
+        t.pass(61000);
+        t.answers = false;
+        t.plug(me, gate, home);
+        const bool first = t.pass(3000) == V::Recognizing;
+        t.answers = true;
+        check(first && t.pass(50) == V::Allowed, "network: cable out for longer: recognize first, then send");
+        t.answers = false;
+        t.now += 10000;
+        const bool slept = t.pass(3000) == V::Recognizing;
+        t.answers = true;
+        check(slept && t.pass(50) == V::Allowed, "network: after sleeping: recognize first, then send");
+        t.plug(me + (1u << 24), gate, home);
+        t.answers = false;
+        const bool moved = t.pass(1000) == V::Recognizing;
+        t.answers = true;
+        check(moved && t.pass(50) == V::Allowed, "network: another address of our own: recognize again");
+    }
+    {
+        Trip t;
+        t.plug(me, gate, home);
+        t.pass(100);
+        t.answer(true);
+        t.plug(me, gate, "");
+        const bool silent = t.pass(200000) == V::Allowed;
+        t.restart();
+        const bool waits = t.pass(50000) == V::Recognizing, asks = t.pass(11000) == V::Ask;
+        t.plug(me, gate, home);
+        check(silent && waits && asks && t.pass(50) == V::Allowed,
+              "network: the router fails: goes on, but not after a restart. Back again: no question");
+    }
+    {
+        Trip t;
+        t.plug(me, gate, shared);
+        t.pass(100);
+        t.answer(true);
+        const bool sends = t.pass(50) == V::Allowed;
+        t.restart();
+        t.plug(me + (1u << 24), gate, shared);
+        check(sends && t.pass(100) == V::Ask,
+              "network: virtual routers look alike: our own address counts, too");
+    }
+    {
+        Settings a;
+        a.ready = true;
+        a.tx.base = "239.69.1.1";
+        a.tx.session = 77;
+        for (uint64_t i = 1; i <= kMaxNetworks + 1; ++i)
+            a.answer({0xF000000000000000ull + i, "10.0.0.0/24", "", i % 2 == 0, false}, i % 3 == 0);
+        a.answer({0xF000000000000000ull + 5, "10.0.0.0/24", "", false, false}, true);
+        const std::wstring f =
+            envText(L"TEMP") + L"\\tonewire_net_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+        Settings b, c;
+        bool ok = a.save(f) && b.load(f) && b.networks.size() == kMaxNetworks &&
+                  b.networks[0].id == 0xF000000000000005ull && b.networks[0].send &&
+                  b.networks[1].id == 0xF000000000000000ull + kMaxNetworks + 1 &&
+                  b.networks[0].seen == today();
+        for (size_t i = 0; ok && i < b.networks.size(); ++i)
+            ok = a.networks[i].id == b.networks[i].id && a.networks[i].send == b.networks[i].send &&
+                 a.networks[i].router == b.networks[i].router && b.networks[i].range == "10.0.0.0/24" &&
+                 b.networks[i].id != 0xF000000000000001ull;
+        check(ok, "network: the answers survive saving, the one not seen for longest makes room");
+        FILE* h = nullptr;
+        _wfopen_s(&h, f.c_str(), L"wb");
+        fputs("[Send]\nAddress=239.69.7.7\nMachine=12345\n[Network1]\nId=f1\nSend=1\n", h);
+        fclose(h);
+        check(c.load(f) && c.networks.empty(), "network: settings copied from another PC allow nothing here");
+        DeleteFileW(f.c_str());
+    }
 }
 
 struct Scene {
@@ -151,6 +325,7 @@ static double kink(const std::vector<float>& x, double hz) {
 constexpr double kClean = 2e-4;
 
 int main() {
+    networks();
     {  // does a change interrupt the sound?
         Settings a;
         a.name = L"A";

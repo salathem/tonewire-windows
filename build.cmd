@@ -17,7 +17,7 @@ if not exist %OUT%\obj mkdir %OUT%\obj
 if not exist %OUT%\objd mkdir %OUT%\objd
 if not exist %OUT%\objt mkdir %OUT%\objt
 set W=/nologo /O2 /MT /MP /W4 /wd4100 /wd4127 /utf-8 /DNOMINMAX /DUNICODE /D_UNICODE /Ithird_party\cwASIO
-set ENGINE=core\settings.cpp net\adapter.cpp net\ptp.cpp net\sap.cpp net\follow.cpp net\receiver.cpp net\sender.cpp net\engine.cpp
+set ENGINE=core\settings.cpp net\adapter.cpp net\ptp.cpp net\gate.cpp net\sap.cpp net\follow.cpp net\receiver.cpp net\sender.cpp net\engine.cpp
 cl %W% /DNDEBUG /c /TC /wd4028 /wd4996 /wd4245 /wd4267 /wd4018 third_party\cwASIO\cwASIO.c third_party\cwASIO\cwASIOdriver.c /Fo%OUT%\objd\ || exit /b 1
 rc /nologo /fo%OUT%\objd\driver.res driver\driver.rc || exit /b 1
 cl %W% /std:c++17 /EHsc /LD driver\driver.cpp %OUT%\objd\driver.res %OUT%\objd\cwASIO.obj %OUT%\objd\cwASIOdriver.obj /Fo%OUT%\objd\ /Fe%OUT%\Tonewire_asio.dll /link /DEF:third_party\cwASIO\cwASIOdriver.def || exit /b 1

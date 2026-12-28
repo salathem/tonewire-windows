@@ -34,6 +34,7 @@ STEP = 27 / 21  # pixels per point at 100 %, see scale() in app/ui.cpp
 NAME, SIZE, ADAPTER, MORE, SEND, LATENCY = 105, 106, 107, 108, 109, 110
 DONE, CANCEL, HEAR, LEVEL, SETTINGS = 119, 120, 130, 131, 132
 HEAD_RECEIVING, HEAD_SENDING, DETAIL_LATENCY, DETAIL_SECOND, BAR = 140, 141, 150, 152, 1000
+SEND_HERE, NOT_HERE, NETWORKS = 160, 161, 162
 QUIT = 203
 WM_COMMAND, WM_GETTEXT, WM_SETTEXT, WM_PAGE, WM_PICK = 0x111, 0x0D, 0x0C, 0x8005, 0x8007
 BY_HAND = 2
@@ -383,6 +384,126 @@ def hearing():
     check(window.end(), "ends clean")
 
 
+def network_file(name, router="a0b0c0d0e0f0", ip="10.9.8.7"):
+    """The app believes it is in this network (net/gate.cpp). Without a router: a cable from PC to PC."""
+    path = os.path.join(BUILD, "probe", f"network_{name}.txt")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as file:
+        file.write(f"link=1 ip={ip}/24 gateway={'10.9.8.1' if router else ''} router={router}")
+    return path
+
+
+def networks():
+    """New networks: the question, its answers, and the list of them in the settings."""
+    file = network_file("networks")
+    streams = [("Laptop", "239.78.229.9", 6070, 2, 1)]
+    window = Window("networks", settings(8, streams, base="239.78.229.1", ptp=8960), TONEWIRE_NETWORK=file)
+
+    def head(text, seconds=6):
+        return bool(window.wait_for(lambda: text in window.read(HEAD_SENDING), seconds))
+
+    def buttons():
+        return [bool(user.IsWindowVisible(user.GetDlgItem(window.handle, n))) for n in (SEND_HERE, NOT_HERE)]
+
+    def switch():
+        return user.SendMessageW(user.GetDlgItem(window.handle, SEND), 0xF0, 0, 0) == 1
+
+    def flip():
+        user.SendMessageW(user.GetDlgItem(window.handle, SEND), 0xF5, 0, 0)
+
+    def known():
+        window.press(SETTINGS)
+        window.press(MORE)
+
+    asks, off, runs = "New network: send here?", "Off in this network", "own clock"
+    check(head(asks) and buttons() == [True, True], "a new network: the question with two buttons",
+          (window.read(HEAD_SENDING), buttons()))
+    time.sleep(0.5)
+    size = window.size()
+    window.picture().save(os.path.join(window.folder, "asks.png"))
+    window.press(HEAD_SENDING)
+    details = window.details()
+    window.picture(details).save(os.path.join(window.folder, "asks_details.png"))
+    window.press(2, details)
+    check("[Network" not in window.saved(), "nothing is remembered before the answer")
+
+    window.press(SETTINGS)
+    window.press(MORE)
+    window.write(LATENCY, 33)
+    window.press(DONE)
+    check("BufferMs=33" in window.saved() and head(asks), "other settings are no answer")
+
+    window.press(SEND_HERE)
+    check(buttons() == [False, False] and head(runs, 9), "Send here: the buttons go, it sends",
+          window.read(HEAD_SENDING))
+    check(window.size() == size, "nothing has moved")
+    saved = window.saved()
+    check("[Network1]" in saved and "Send=1" in saved and "Range=10.9.8.0/24" in saved
+          and "a0b0c0" not in saved, "the answer is saved, without the address of the router")
+
+    network_file("networks", "a0b0c0d0e0f1")
+    check(head(asks), "another router: asks again")
+    window.press(NOT_HERE)
+    check(head(off) and buttons() == [True, False] and window.read(SEND_HERE) == "Send here \u2026",
+          "Not here: off, with one button to change that", (window.read(HEAD_SENDING), buttons()))
+    window.picture().save(os.path.join(window.folder, "off.png"))
+    check("Laptop: no packets" in window.bars(), "receiving goes on", window.bars())
+
+    window.press(SETTINGS)
+    check(not switch(), "in the settings, sending is off here")
+    window.press(DONE)
+    time.sleep(0.5)
+    check("On=1" in window.saved() and head(off), "leaving it off changes nothing elsewhere")
+    network_file("networks")
+    check(head(runs, 9), "back in the first network: sends without a question", window.read(HEAD_SENDING))
+    network_file("networks", "a0b0c0d0e0f1")
+    head(off)
+    window.press(SETTINGS)
+    flip()
+    window.press(DONE)
+    check(head(runs, 9), "switched on in the settings: that is a yes for this network",
+          window.read(HEAD_SENDING))
+
+    network_file("networks", "")
+    network_file("networks", "", "10.9.8.8")
+    check(head(asks, 9), "no router: asks", window.read(HEAD_SENDING))
+    window.press(NOT_HERE)
+    head(off)
+    known()
+    check(window.read(NETWORKS) == "3 networks", "the settings count them", window.read(NETWORKS))
+    window.picture().save(os.path.join(window.folder, "settings.png"))
+    # The second menu opens right after the first, so tests can only choose in the first one.
+    lines = window.menu(NETWORKS)
+    check(len(lines) == 3 and lines[0].startswith("10.9.8.0/24, no router (here)\tdo not send, ")
+          and all("\tsend, " in line for line in lines[1:]), "and list them, the last one first", lines)
+    lines = window.menu(NETWORKS, 1)
+    check(lines[:3] == ["Send *", "Do not send", "Forget"] and len(lines) == 3,
+          "each can be changed or forgotten", lines)
+    check(not switch(), "the switch stands for the network we are in")
+    lines = window.menu(NETWORKS, 0)
+    check(lines[:2] == ["Send", "Do not send *"] and lines[3].startswith("- Counts for all"),
+          "without a router, it says what the answer counts for", lines)
+    window.press(CANCEL)
+    ini = window.saved()
+    check(window.end(), "ends clean")
+
+    window = Window("networks2", ini, TONEWIRE_NETWORK=file)
+    check(head(off, 9), "after a restart: no question again", window.read(HEAD_SENDING))
+    check(window.end(), "ends clean")
+
+    file = network_file("networks3")
+    window = Window("networks3", settings(8, sending=False, base="239.78.230.1", ptp=8964),
+                    TONEWIRE_NETWORK=file)
+    time.sleep(1)
+    check(head("Sending is off") and buttons() == [False, False], "sending off: no question")
+    window.press(BAR)
+    seen = []
+    window.wait_for(lambda: seen.append(window.read(HEAD_SENDING)) or runs in seen[-1], 9)
+    check(runs in seen[-1] and not any(asks in t for t in seen), "Turn on sending: that is the answer",
+          sorted(set(seen)))
+    check(window.end(), "ends clean")
+
+
 def sizes():
     area = w.RECT()
     user.SystemParametersInfoW(48, 0, c.byref(area), 0)
@@ -435,7 +556,7 @@ def pictures():
     check(all(window.end() for window in windows), "ends clean")
 
 
-CASES = [pages, questions, keys, finding, hearing, sizes, languages]
+CASES = [pages, questions, keys, finding, hearing, networks, sizes, languages]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")

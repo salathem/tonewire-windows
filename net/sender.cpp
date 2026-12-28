@@ -10,11 +10,12 @@
 
 namespace tw {
 
-void Sender::start(Shared* s, const PtpListener* ptp, const Browser* browser) {
+void Sender::start(Shared* s, const PtpListener* ptp, const Browser* browser, const Gate* gate) {
     stop();
     s_ = s;
     ptp_ = ptp;
     browser_ = browser;
+    gate_ = gate;
     quit_ = false;
     plan_ = {};
     used_.clear();
@@ -155,6 +156,25 @@ void Sender::care() {
             pause(1000);
             continue;
         }  // multicast over Wi-Fi floods the whole network
+        if (!gate_->open(ip)) {  // a new network: wait for the answer of the user
+            Reader reader(p.channels);
+            int64_t n = 0;
+            s_->ptpHeard = 0;
+            s_->ptpLocked = 0;
+            do {
+                const Verdict v = gate_->here().verdict;
+                s_->txState = v == Verdict::Ask       ? TX_ASK
+                              : v == Verdict::Refused ? TX_REFUSED
+                                                      : TX_RECOGNIZING;
+                if (v == Verdict::Ask || v == Verdict::Refused) {
+                    std::lock_guard<std::mutex> l(lock_);
+                    used_.clear();  // after a yes it listens first, wherever it sent before
+                }
+                meter(reader, n, p.channels);
+            } while (pause(100) && !gate_->open(ip) && s_->adapterIndex == index && s_->adapterIp == ip);
+            for (auto& x : s_->txPeak) x = 0;
+            continue;
+        }
         mac_ = a.mac;
         std::vector<uint32_t> group;
         for (int i = 0; i < p.streams; ++i) {
@@ -168,8 +188,9 @@ void Sender::care() {
         in_addr own{};
         own.s_addr = ip;
         inet_ntop(AF_INET, &own, t, sizeof t);
-        const std::string where =
-            p.tx.base + ":" + std::to_string(p.tx.port) + "@" + utf8(mac_) + "/" + t + " ";
+        std::string where = p.tx.base + ":" + std::to_string(p.tx.port) + "@" + utf8(mac_) + "/" + t;
+        if (const uint64_t id = gate_->here().net.id) where += "#" + std::to_string(id);
+        where += " ";
         const bool resume = covers(place(), where, p.streams) && !occupied(p, ip);
         if (!resume) {
             s_->txState = TX_CHECKING;
@@ -178,7 +199,8 @@ void Sender::care() {
             const auto s = openShared(ip, p.tx.port, 1 << 20, nullptr);
             for (uint32_t g : group)
                 if (s != kNoSocket) joinGroup(s, g, index, true);
-            while (!foreign && msNow() - begin < p.tx.checkSeconds * 1000 && !quit_ && !changed_) {
+            while (!foreign && msNow() - begin < p.tx.checkSeconds * 1000 && !quit_ && !changed_ &&
+                   gate_->open(ip)) {
                 if (s == kNoSocket) {
                     Sleep(50);
                     foreign = occupied(p, ip);
@@ -200,7 +222,7 @@ void Sender::care() {
                     foreign = occupied(p, ip);
             }
             if (s != kNoSocket) closesocket((SOCKET)s);
-            if (quit_ || changed_) continue;
+            if (quit_ || changed_ || !gate_->open(ip)) continue;
             if (foreign) {
                 s_->txForeign = foreign;
                 s_->txState = TX_ADDRESS_TAKEN;
@@ -218,7 +240,7 @@ void Sender::care() {
         if (ok) {
             s_->txState = TX_WAIT_CLOCK;
             runQuit_ = false;
-            runThread_ = std::thread([=] { run(p, sockets); });
+            runThread_ = std::thread([=] { run(p, sockets, ip); });
             {
                 std::lock_guard<std::mutex> l(lock_);
                 if (plan_ == p) used_ = where + std::to_string(p.streams);
@@ -229,7 +251,7 @@ void Sender::care() {
             sayPtp_ = false;
             ptpId_ = 0;
             while (pause(100)) {
-                if (s_->adapterIndex != index || s_->adapterIp != ip) break;
+                if (s_->adapterIndex != index || s_->adapterIp != ip || !gate_->open(ip)) break;
                 const int64_t j = msNow();
                 Clock c;
                 const bool has = ptp_->clock(c);
@@ -315,9 +337,28 @@ void Sender::announce(const Plan& p, uint32_t ip, unsigned long index, bool end)
     if (k == kNoSocket) return;
     for (const auto& t : now) {
         const auto b = buildSap(t, ip, end);
-        send((SOCKET)k, b.data(), (int)b.size(), 0);
+        if (gate_->allows(ip)) send((SOCKET)k, b.data(), (int)b.size(), 0);
     }
     closesocket((SOCKET)k);
+}
+
+void Sender::meter(Reader& reader, int64_t& n, int channels) {
+    std::vector<int32_t> tone((size_t)kBlock * channels), peak((size_t)channels);
+    if (Clock c; readClock(s_, c)) {
+        const int64_t to = (int64_t)at(c, qpcNow()) / kBlock;
+        if (n > to || to - n > 300) {
+            n = to - 100;
+            reader.reset();
+        }
+        for (; n < to; ++n) {
+            reader.read(
+                s_->outBlock, channels, n * kBlock, kBlock, [&](int ch) { return s_->out[ch]; },
+                [&](int ch) { return tone.data() + (size_t)ch * kBlock; });
+            for (size_t i = 0; i < tone.size(); ++i)
+                peak[i / kBlock] = std::max(peak[i / kBlock], std::abs(tone[i] >> 8));
+        }
+    }
+    for (int ch = 0; ch < channels; ++ch) s_->txPeak[ch] = peak[(size_t)ch];
 }
 
 constexpr int kGroup = 4;               // packets per stream in a row when catching up
@@ -326,7 +367,7 @@ constexpr double kGroupEvery = 0.0006;  // seconds from group to group: made up 
                                         // the stall (allowed: a quarter)
 
 // The fast part: one packet per stream and millisecond.
-void Sender::run(Plan plan, std::vector<unsigned long long> sockets) {
+void Sender::run(Plan plan, std::vector<unsigned long long> sockets, uint32_t ip) {
     audioPriority();
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x2 /*HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
     if (!timer) timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
@@ -458,6 +499,7 @@ void Sender::run(Plan plan, std::vector<unsigned long long> sockets) {
                 }
                 peak[(size_t)(k * per + ch)] = top;
             }
+            if (!gate_->allows(ip)) continue;
             if (send((SOCKET)sockets[(size_t)k], (const char*)p.data(), (int)p.size(), 0) == (int)p.size())
                 ++s_->txPackets;
             else

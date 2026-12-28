@@ -78,8 +78,13 @@ enum TxState : uint32_t {
     TX_ADDRESS_TAKEN,
     TX_WAIT_CLOCK,
     TX_OWN_CLOCK,
-    TX_IN_SYNC
+    TX_IN_SYNC,
+    TX_RECOGNIZING,  // which network is this?
+    TX_ASK,          // a new one: the user has to say whether to send here
+    TX_REFUSED       // the user said not to send here
 };
+
+inline bool sendsNow(uint32_t tx) { return tx >= TX_WAIT_CLOCK && tx <= TX_IN_SYNC; }
 
 enum ClockSource : uint32_t { CLOCK_PC = 0, CLOCK_STREAM, CLOCK_PTP };
 

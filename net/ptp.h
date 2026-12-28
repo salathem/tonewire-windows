@@ -11,11 +11,14 @@
 
 namespace tw {
 
+class Gate;
+
 class PtpListener {
 public:
     ~PtpListener() { stop(); }
 
-    void start(Shared* s, int domain, int port);  // uses the adapter named in the shared memory
+    // Uses the adapter named in the shared memory, and only as long as the gate is open there.
+    void start(Shared* s, const Gate* gate, int domain, int port);
     void stop();
 
     bool running() const { return on_; }
@@ -32,6 +35,7 @@ private:
     void message(const uint8_t* p, int n, int64_t t);
     void measure(double samples, int64_t t);
     Shared* s_ = nullptr;
+    const Gate* gate_ = nullptr;
     int domain_ = 0, port_ = 319;
     std::thread thread_;
     std::atomic<bool> quit_{false}, on_{false};

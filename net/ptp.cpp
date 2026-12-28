@@ -5,12 +5,14 @@
 #include <ws2tcpip.h>
 #include "ptp.h"
 #include "adapter.h"
+#include "gate.h"
 
 namespace tw {
 
-void PtpListener::start(Shared* s, int domain, int port) {
+void PtpListener::start(Shared* s, const Gate* gate, int domain, int port) {
     stop();
     s_ = s;
+    gate_ = gate;
     domain_ = domain;
     port_ = port;
     quit_ = false;
@@ -57,7 +59,7 @@ void PtpListener::run() {
     };
     while (!quit_) {
         const int64_t j = msNow();
-        const uint32_t i = s_->adapterIndex, a = s_->adapterIp;
+        const uint32_t a = s_->adapterIp, i = gate_->allows(a) ? s_->adapterIndex.load() : 0;
         if (i != index || a != ip ||
             (j - tried > 5000 && j - lastSync_ > 3000)) {  // (re)join as long as nothing comes
             close();

@@ -33,8 +33,9 @@ static const char* netText(uint32_t state) {
 
 static const char* txText(uint32_t state) {
     const char* t[] = {"off",           "no adapter",        "wifi",      "checking",
-                       "address taken", "waiting for clock", "own clock", "in sync"};
-    return state < 8 ? t[state] : "?";
+                       "address taken", "waiting for clock", "own clock", "in sync",
+                       "recognizing",   "new network",       "not here"};
+    return state < 11 ? t[state] : "?";
 }
 
 static void line(const Shared* s, int i) {
@@ -105,6 +106,7 @@ int main(int c, char** v) {
     uint32_t was[kMaxRx];
     for (auto& x : was) x = 99;
     uint32_t tx = 0;
+    uint64_t network = 0;
     std::string sdp;
     Follower follower;
     int64_t looked = 0;
@@ -121,6 +123,12 @@ int main(int c, char** v) {
                     line(s, i);
                 }
             }
+        }
+        if (const Here h = e.here(); h.net.id != network) {
+            network = h.net.id;
+            printf("[%.1f s] network: %016llx %s %s\n", now, (unsigned long long)network,
+                   h.net.range.c_str(), h.net.router ? "router" : "no router");
+            fflush(stdout);
         }
         if (s->txState != tx) {
             tx = s->txState;

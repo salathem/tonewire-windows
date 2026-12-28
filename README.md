@@ -24,7 +24,7 @@ A sound card for your network cable. Audio programs on a Windows PC can use soun
 
 Everything that was measured, also what went wrong: [IMPLEMENTATIONS](https://github.com/salathem/tonewire/blob/main/IMPLEMENTATIONS.md).
 
-**Not tested:** Dante and RAVENNA devices, this version with a real console, more than 8 channels over a real network, Windows on ARM. Nobody has certified it, and it does not claim to conform to AES67.
+**Not tested:** Dante and RAVENNA devices, this version with a real console, more than 8 channels over a real network, Windows 10, Windows on ARM. The question in new networks was tested with pretended networks and in one real one, not yet by carrying a PC to another place. Nobody has certified it, and it does not claim to conform to AES67.
 
 ## Install
 
@@ -49,20 +49,20 @@ If **Smart App Control** is on (Windows 11), it blocks every program without a s
 The release shows the SHA-256 of the installer. In PowerShell:
 
 ```powershell
-Get-FileHash .\Tonewire-2.5.0-setup.exe
+Get-FileHash .\Tonewire-2.6.0-setup.exe
 ```
 
 The installer is built by GitHub from this source, not on somebody's PC, and installed, used and removed on two fresh Windows computers before it is published. With the [GitHub CLI](https://cli.github.com) you can check that it really comes from there:
 
 ```powershell
-gh attestation verify .\Tonewire-2.5.0-setup.exe --repo salathem/tonewire-windows
+gh attestation verify .\Tonewire-2.6.0-setup.exe --repo salathem/tonewire-windows
 ```
 
 ## Good to know
 
 **Latency.** The default for receiving is 50 ms. For a livestream take 200 ms, for hearing yourself as little as your PC allows (3 ms is the smallest). If the window counts *late* packets, take more. Against *lost* packets, a higher latency does not help: check the cable, the switch, and what else keeps the PC busy.
 
-**Sending in somebody else's network.** Ask first. Tonewire listens before it sends, never uses an address that is taken, never sends over Wi-Fi, and never becomes the clock of the network. But your streams still use the bandwidth of others.
+**Sending in somebody else's network.** Ask first. In each new network, Tonewire asks you whether to send there, and nothing goes out before you say yes. It listens before it sends, never uses an address that is taken, never sends over Wi-Fi, and never becomes the clock of the network. But your streams still use the bandwidth of others.
 
 **Another port than 5004.** The firewall rule does not cover it. Add your own, in PowerShell as administrator:
 

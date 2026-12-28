@@ -17,10 +17,13 @@ enum class Light {
     Orange
 };  // off, it runs, it starts or searches, somebody has to do something
 
+enum class Question { None, New, Refused };  // may we send in this network?
+
 struct Status {
     Light light = Light::Grey;
     std::wstring title, text;
     bool tell = false;
+    Question question = Question::None;
 };  // tell: the title is more important than the numbers
 
 struct App {
@@ -36,6 +39,19 @@ struct App {
     std::wstring elsewhere, elsewhereName;  // this stream was found at another address, but in another format
     std::wstring removed;                   // a stream was taken off the list: which one, why, and what helps
     std::wstring warning;                   // sound arrives, but not clean
+
+    int64_t agreed = 0;       // when the user switched sending on: that is also the answer for this network
+    bool agreedAgain = false;  // even if the answer was no before
+
+    void agree(bool again) {
+        agreed = msNow();
+        agreedAgain = again;
+    }
+
+    void decide(const KnownNetwork& net, bool send);  // the answer of the user for a network
+    void forget(const KnownNetwork& net);
+
+    Here here() const { return engine && set.tx.on ? engine->here() : Here{}; }
 
     const Shared* shared() const { return engine ? engine->shared() : nullptr; }
 
