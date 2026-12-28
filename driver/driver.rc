@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 The Tonewire authors
+
+#include <winres.h>
+#include "../app/version.h"
+
+1 VERSIONINFO
+FILEVERSION TONEWIRE_VERSION
+PRODUCTVERSION TONEWIRE_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "The Tonewire authors"
+      VALUE "FileDescription", "Tonewire driver for ASIO programs"
+      VALUE "FileVersion", TONEWIRE_VERSION_TEXT
+      VALUE "LegalCopyright", "Copyright 2026 The Tonewire authors. Apache License 2.0"
+      VALUE "OriginalFilename", "Tonewire_asio.dll"
+      VALUE "ProductName", "Tonewire"
+      VALUE "ProductVersion", TONEWIRE_VERSION_TEXT
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

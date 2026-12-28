@@ -1,0 +1,99 @@
+# Tonewire for Windows
+
+A sound card for your network cable. Audio programs on a Windows PC can use sound that a mixing console or another computer sends over the network, and send their own.
+
+![The window with eight channels: on the left what goes out, on the right what comes in](docs/8-channels-light.png)
+
+**[Download the installer](https://github.com/salathem/tonewire-windows/releases/latest)** · [tonewire.org](https://tonewire.org) · [The rules behind it](https://github.com/salathem/tonewire)
+
+- **An ASIO device with 2, 4, 8, 16, 32 or 64 inputs and outputs** for every audio program that knows ASIO.
+- **Receives AES67 streams** (48 kHz, L24 or L16, 1 to 8 channels, packets of 1 ms) and finds announced ones by itself.
+- **Sends** the outputs as streams of up to 8 channels. This is off until somebody turns it on.
+- **Runs by itself.** Set it up once. It starts with Windows, connects again after a pulled cable, and follows a sender that moves or changes its channels.
+- **Says what is wrong**, and what to do about it. English and German, as Windows itself.
+
+## Is it ready?
+
+**It is an early version.** It has been tested between one Mac and one PC, and version 1 of its receiver with one mixing console. Please try it yourself before you rely on it at an event.
+
+| Measured | Result |
+|---|---|
+| Mac to PC and PC to Mac at the same time, 8 channels each way, 42 minutes, latency 20 ms | No packet lost, none late, no dropout |
+| 64 channels each way inside one PC | Every channel bit-exact |
+| Cable out and in again | Sound back about 5 seconds after the port was ready |
+
+Everything that was measured, also what went wrong: [IMPLEMENTATIONS](https://github.com/salathem/tonewire/blob/main/IMPLEMENTATIONS.md).
+
+**Not tested:** Dante and RAVENNA devices, this version with a real console, more than 8 channels over a real network, Windows on ARM. Nobody has certified it, and it does not claim to conform to AES67.
+
+## Install
+
+You need Windows 10 (1809 or later) or Windows 11, 64 bit, and a network cable. Wi-Fi is not suitable.
+
+1. Download `Tonewire-…-setup.exe` from the [latest release](https://github.com/salathem/tonewire-windows/releases/latest).
+2. Close your audio programs and open the file.
+3. Windows says **"Windows protected your PC"** and names an unknown publisher, because the file carries no paid signature. Choose **More info**, then **Run anyway**. If you would rather check first, see below.
+4. Choose the number of channels and the network port with the cable.
+5. On the right, choose **Add a stream …**. Announced streams appear by themselves, sometimes only after a minute.
+6. In your audio program, choose **Tonewire** as the ASIO device.
+
+If **Smart App Control** is on (Windows 11), it blocks every program without a signature, and there is no exception for single programs. Then Tonewire does not work on that PC. We do not advise turning it off for this.
+
+**What the installer changes:** it copies the program to `C:\Program Files\Tonewire`, registers the ASIO driver, starts Tonewire with Windows (you can untick that), adds an entry to the start menu, and adds one firewall rule: only this program, only UDP ports 5004, 9875, 319 and 320, only from the local network, only incoming. There is no driver in the kernel, no account, no update service, and nothing is sent to us.
+
+**To remove it:** Windows Settings, Apps, Tonewire. Your settings stay in `%LOCALAPPDATA%\Tonewire` until you delete that folder.
+
+### Check the file
+
+The release shows the SHA-256 of the installer. In PowerShell:
+
+```powershell
+Get-FileHash .\Tonewire-2.5.0-setup.exe
+```
+
+The installer is built by GitHub from this source, not on somebody's PC, and installed, used and removed on two fresh Windows computers before it is published. With the [GitHub CLI](https://cli.github.com) you can check that it really comes from there:
+
+```powershell
+gh attestation verify .\Tonewire-2.5.0-setup.exe --repo salathem/tonewire-windows
+```
+
+## Good to know
+
+**Latency.** The default for receiving is 50 ms. For a livestream take 200 ms, for hearing yourself as little as your PC allows (3 ms is the smallest). If the window counts *late* packets, take more. Against *lost* packets, a higher latency does not help: check the cable, the switch, and what else keeps the PC busy.
+
+**Sending in somebody else's network.** Ask first. Tonewire listens before it sends, never uses an address that is taken, never sends over Wi-Fi, and never becomes the clock of the network. But your streams still use the bandwidth of others.
+
+**Another port than 5004.** The firewall rule does not cover it. Add your own, in PowerShell as administrator:
+
+```powershell
+New-NetFirewallRule -DisplayName 'Tonewire 5006' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5006 -RemoteAddress LocalSubnet -Program 'C:\Program Files\Tonewire\Tonewire.exe'
+```
+
+**Something does not work?** The window says why; click on the title of a field for the whole sentence. Right-click the icon next to the clock for the log. Then open an [issue](https://github.com/salathem/tonewire-windows/issues), without private addresses and names.
+
+## Build it yourself
+
+You need Windows and Visual Studio 2022 or its Build Tools with C++. Nothing else has to be installed or downloaded.
+
+```
+build.cmd                              puts Tonewire.exe, Tonewire_asio.dll and the test programs into build\
+iscc installer\tonewire.iss            the installer, with Inno Setup 6
+```
+
+[CONTRIBUTING](CONTRIBUTING.md) explains the tests. [docs/architecture](docs/architecture.md) explains how it works.
+
+| Folder | What it is |
+|---|---|
+| `app` | The window, the icon next to the clock, listening to single channels |
+| `net` | Finding, receiving and sending streams, following a clock |
+| `core` | Settings, and the memory that the app shares with the driver |
+| `driver` | The ASIO driver, as thin as possible |
+| `installer` | The description of the installer |
+| `tests` | Test programs and test cases, all inside one computer |
+| `third_party` | [cwASIO](https://github.com/s13n/cwASIO) (MIT), unchanged |
+
+## Trademarks and license
+
+ASIO is a registered trademark of Steinberg Media Technologies GmbH. Dante is a trademark of Audinate. Windows is a trademark of Microsoft. This project is not made, endorsed or certified by any of them or by the AES. The driver uses cwASIO and contains no file from Steinberg's SDK.
+
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

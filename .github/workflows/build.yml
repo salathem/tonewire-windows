@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 The Tonewire authors
+
+# Builds everything from this source, then installs, uses and removes it on fresh computers.
+# A tag like v2.5.0 also publishes the installer that has just passed.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the app, the driver and the test programs
+        shell: cmd
+        run: build.cmd
+      - name: Rules and texts
+        shell: pwsh
+        run: |
+          build\unit.exe; if ($LASTEXITCODE) { exit 1 }
+          python tests\words.py; if ($LASTEXITCODE) { exit 1 }
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q installer\tonewire.iss; if ($LASTEXITCODE) { exit 1 }
+          $setup = Get-Item build\Tonewire-*-setup.exe
+          $sum = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$sum  $($setup.Name)" | Set-Content build\SHA256SUMS.txt -Encoding ascii
+          "$($setup.Name), $($setup.Length) bytes, SHA-256 $sum" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Tonewire
+          path: |
+            build/Tonewire-*-setup.exe
+            build/SHA256SUMS.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tools
+          path: |
+            build/source.exe
+            build/host.exe
+          if-no-files-found: error
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: build
+          merge-multiple: true
+      - name: Install, use, update and remove
+        shell: powershell
+        run: |
+          $setup = (Get-Item build\Tonewire-*-setup.exe).FullName
+          .\tests\installer.ps1 -Setup $setup -Tools build -ThisComputerIsDisposable
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: logs-${{ matrix.os }}
+          path: build/setup-*.log
+
+  release:
+    needs: install
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Tonewire
+          path: out
+      - name: The tag and the version of the program must match
+        run: test -f "out/Tonewire-${GITHUB_REF_NAME#v}-setup.exe"
+      - name: Prove where the installer comes from
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: out/*-setup.exe
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## $version" 'index($0, v) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          { echo; echo '```'; cat out/SHA256SUMS.txt; echo '```'; } >> notes.md
+          gh release create "$GITHUB_REF_NAME" out/* --title "Tonewire for Windows $version" --notes-file notes.md --verify-tag

@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 The Tonewire authors
+
+// What the window and the rest of the app share.
+#pragma once
+#include <memory>
+#include <string>
+#include "../net/engine.h"
+#include "words.h"
+
+namespace tw {
+
+enum class Light {
+    Grey,
+    Green,
+    Yellow,
+    Orange
+};  // off, it runs, it starts or searches, somebody has to do something
+
+struct Status {
+    Light light = Light::Grey;
+    std::wstring title, text;
+    bool tell = false;
+};  // tell: the title is more important than the numbers
+
+struct App {
+    HINSTANCE instance = nullptr;
+    HWND window = nullptr;
+    std::wstring exe, folder;
+    bool test = false;
+    Settings set;
+    std::unique_ptr<Engine> engine;
+    std::wstring failed;        // failed: why the engine does not run
+    std::wstring wrongAdapter;  // the chosen adapter has no cable: what to do
+    void checkAdapter();
+    std::wstring elsewhere, elsewhereName;  // this stream was found at another address, but in another format
+    std::wstring removed;                   // a stream was taken off the list: which one, why, and what helps
+    std::wstring warning;                   // sound arrives, but not clean
+
+    const Shared* shared() const { return engine ? engine->shared() : nullptr; }
+
+    bool update(Settings s,
+                bool silent =
+                    false);  // save and take over; false: could not be saved (told the user, or only the log)
+    Status receiving() const, sending() const;  // for the two fields of the window
+    Status status() const;                      // both in one, for the icon next to the clock and the log
+    bool network(Status& z) const;              // true: something that stops both
+    std::wstring programs() const;              // which audio programs use the driver
+};
+
+extern App g_app;
+
+std::wstring format(const wchar_t* f, ...);
+void note(const std::wstring& t);  // line in the log
+std::wstring logFile();
+std::wstring windowClass();
+
+// ui.cpp
+bool createWindow();
+void showWindow();
+void tick();                 // every 200 ms
+bool dialogMessage(MSG* m);  // keys for moving between the controls
+void trayIcon(bool again = false);
+constexpr UINT WM_TRAY = WM_APP + 1, WM_SHOW = WM_APP + 2;
+
+}  // namespace tw

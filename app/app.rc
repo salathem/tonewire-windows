@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 The Tonewire authors
+
+#include <winres.h>
+#include "version.h"
+1 24 "app.manifest"
+1 ICON "Tonewire.ico"
+
+1 VERSIONINFO
+FILEVERSION TONEWIRE_VERSION
+PRODUCTVERSION TONEWIRE_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "The Tonewire authors"
+      VALUE "FileDescription", "Tonewire"
+      VALUE "FileVersion", TONEWIRE_VERSION_TEXT
+      VALUE "LegalCopyright", "Copyright 2026 The Tonewire authors. Apache License 2.0"
+      VALUE "OriginalFilename", "Tonewire.exe"
+      VALUE "ProductName", "Tonewire"
+      VALUE "ProductVersion", TONEWIRE_VERSION_TEXT
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

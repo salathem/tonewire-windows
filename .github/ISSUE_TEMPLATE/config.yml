@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A rule, or a report about a device
+    url: https://github.com/salathem/tonewire/issues/new/choose
+    about: The rules and what real devices do are collected in the main project.
