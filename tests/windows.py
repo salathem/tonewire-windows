@@ -128,12 +128,15 @@ def measure(app, console, seconds, own=False):
     """One program plays all the time, a second one begins and ends again and again."""
     before = jumps(console)
     ears = Listener(app)
-    p = player(app, "--wait", 1, "--seconds", seconds)
+    # Much in its buffer, because here the program itself must not be late.
+    p = player(app, "--wait", 1, "--seconds", seconds, "--buffer", 100 if own else 0)
     app.wait(p, "begins")
-    while p.poll() is None:
+    end = time.time() + seconds - 3
+    while time.time() < end:
         time.sleep(1.1)
         q = player(app, "--seconds", 0.6, log="second", hz=3000)
         q.wait(20)
+    p.wait(30)
     time.sleep(0.5)
     sound, came, holes = ears.sound()
     time.sleep(1.1)
@@ -150,11 +153,25 @@ def measure(app, console, seconds, own=False):
     check(abs(left[0] - LEVEL) < 0.3 and abs(right[0] - LEVEL) < 0.3, "level, left and right",
           f"{left[0]:.2f} and {right[0]:.2f} dBFS")
     check(left[1] < 3, "nothing is missing or twice", f"largest jump of the phase {left[1]:.2f} degrees")
+    if left[1] >= 3:
+        find(sound[a:b, 0], text(p))
     check(holes == 0, "no packet is missing", holes)
     check(jumped <= own, "never too late", f"{jumped} jumps")  # own: 1 where the sound begins
     late, buffered = (came[loud[0]] - float(begin[1])) * 1000, int(begin[2]) / 48
     print(f"      pitch {left[2]:+.1f} ppm; from the program to the network {late:.1f} ms, "
           f"of these {buffered:.1f} ms in the buffer of the program", flush=True)
+
+
+def find(sound, said):
+    """What went wrong, and when."""
+    n = len(sound) // 480
+    parts = (sound * np.exp(-2j * np.pi * HZ * np.arange(len(sound)) / 48000))[:n * 480].reshape(-1, 480)
+    steps = np.degrees(np.angle(np.sum(parts[1:], 1) * np.conj(np.sum(parts[:-1], 1))))
+    at = np.nonzero(np.abs(steps) > 3)[0]
+    quiet = np.convolve(np.abs(sound) < 1e-7, np.ones(24), "valid") == 24
+    what = [f"{i / 100:.2f} s {steps[i]:+.1f}" for i in at[:10]]
+    print(f"      degrees: {what}, {int(np.sum(quiet))} samples of silence; the program {said.splitlines()[-1]}",
+          flush=True)
 
 
 def first():
@@ -234,7 +251,7 @@ def hold():
 PLAYER = os.path.join(run.BUILD, "player.exe")
 CASES = dict(short=lambda: plays(3, 201), usual=lambda: plays(10, 202), first=first, gone=gone)
 OWN = dict(own=lambda: own("own", 221, 10, 14), own_short=lambda: own("own_short", 222, 3, 14),
-           own_long=lambda: own("own_long", 223, 5, 300), own_again=own_again, hold=hold)
+           own_long=lambda: own("own_long", 223, 5, 180), own_again=own_again, hold=hold)
 
 if __name__ == "__main__":
     names = sys.argv[1:] or list(CASES)

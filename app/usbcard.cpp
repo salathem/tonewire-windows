@@ -52,7 +52,7 @@ Bytes configuration() {
     add(b, {9, 0x24, 1, 0, 2, 8, 9 + 8 + 17 + 12, 0, 0});
     add(b, {8, 0x24, 10, kClock, 1, 5, 0, 0});  // a fixed clock inside
     add(b, {17, 0x24, 2, kFromPc, 1, 1, 0, kClock, 2, 3, 0, 0, 0, 0, 0, 0, 0});
-    add(b, {12, 0x24, 3, kToNetwork, 1, 3, 0, kFromPc, kClock, 0, 0, 4});
+    add(b, {12, 0x24, 3, kToNetwork, 1, 3, 0, kFromPc, kClock, 0, 0, 0});
     add(b, {9, 4, 1, 0, 0, 1, 2, 0x20, 0});                            // not playing
     add(b, {9, 4, 1, 1, 1, 1, 2, 0x20, 0});                            // playing
     add(b, {16, 0x24, 1, kFromPc, 0, 1, 1, 0, 0, 0, 2, 3, 0, 0, 0, 0});  // PCM, left and right
@@ -67,8 +67,8 @@ Bytes configuration() {
 
 Bytes text(int number) {
     if (!number) return {4, 3, 9, 4};
-    const wchar_t* t[] = {L"Tonewire", L"Tonewire", L"1", L"Network"};
-    if (number > 4) return {};
+    const wchar_t* t[] = {L"Tonewire", L"Tonewire", L"1"};  // maker, name, serial number
+    if (number > 3) return {};
     Bytes b{0, 3};
     for (const wchar_t* p = t[number - 1]; *p; ++p) add(b, {*p & 255, *p >> 8});
     b[0] = (uint8_t)b.size();

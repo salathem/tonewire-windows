@@ -165,8 +165,8 @@ int main(int c, char** v) {
             next += every;
             if (!set.tx.windows.empty()) {
                 const auto q = windows.counts();
-                printf("[%.1f s] sound of Windows: %llu packets, %llu jumps, %+.1f ppm\n", now, q.packets,
-                       q.jumps, q.ppm);
+                printf("[%.1f s] sound of Windows: %llu packets, %llu jumps, %+.1f ppm, %.1f ms ahead\n", now,
+                       q.packets, q.jumps, q.ppm, q.ahead);
             }
             for (int i = 0; i < kMaxRx; ++i)
                 if (!i || s->rx[i].channels) line(s, i);

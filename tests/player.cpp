@@ -41,7 +41,8 @@ int main(int n, char** v) {
         return other;
     };
     const double hz = atof(text("--hz", "997")), db = atof(text("--db", "-90")),
-                 seconds = atof(text("--seconds", "5")), wait = atof(text("--wait", "0"));
+                 seconds = atof(text("--seconds", "5")), wait = atof(text("--wait", "0")),
+                 ahead = atof(text("--buffer", "0"));  // ms, 0: as little as Windows allows
     const std::string to = text("--to", "");
     const bool list = n > 1 && !strcmp(v[1], "--list");
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -92,7 +93,7 @@ int main(int n, char** v) {
     if ((h = c->Initialize(AUDCLNT_SHAREMODE_SHARED,
                            AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                                AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                           0, 0, &f.Format, nullptr)))
+                           (REFERENCE_TIME)(ahead * 10000), 0, &f.Format, nullptr)))
         return fail("Initialize", h);
     c->SetEventHandle(event);
     c->GetBufferSize(&size);
@@ -106,12 +107,15 @@ int main(int n, char** v) {
     long long done = -(long long)(wait * 48000);  // silence first
     BYTE* p = nullptr;
     if (!r->GetBuffer(size, &p)) r->ReleaseBuffer(size, AUDCLNT_BUFFERFLAGS_SILENT);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    int dry = 0;
     if ((h = c->Start())) return fail("Start", h);
     QueryPerformanceCounter(&begin);
     while (done < (long long)(seconds * 48000)) {
         if (WaitForSingleObject(event, 2000)) return fail("Playing", E_FAIL);
         UINT32 full = 0;
         if ((h = c->GetCurrentPadding(&full))) return fail("Playing", h);
+        dry += !full;
         const UINT32 m = size - full;
         if (!m || r->GetBuffer(m, &p)) continue;
         QueryPerformanceCounter(&q);
@@ -130,5 +134,6 @@ int main(int n, char** v) {
     }
     Sleep(200);
     c->Stop();
+    printf("was too late %d times\n", dry);
     return 0;
 }

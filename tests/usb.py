@@ -154,7 +154,7 @@ def main():
           kinds == [2, 11, 4, 36, 36, 36, 36, 4, 4, 36, 36, 5, 37], "describes itself", kinds)
     sizes = sum(len(r) for r in rows[3:7])
     check(struct.unpack("<H", rows[3][6:8])[0] == sizes, "the lengths are right")
-    names = [usb.ask(128, 6, 0x300 + i) for i in (1, 2, 3, 4)]
+    names = [usb.ask(128, 6, 0x300 + i) for i in (1, 2, 3)]
     check(names[1][2:].decode("utf-16-le") == "Tonewire", "has the name Tonewire")
     check(usb.ask(0, 9, 1) == 0 and usb.ask(128, 8, length=1) == b"\1", "can be switched on")
     rates = struct.unpack("<HIII", usb.ask(0xA1, 2, 0x100, 0x100, 14))

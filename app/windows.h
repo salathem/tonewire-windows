@@ -35,13 +35,14 @@ public:
     struct Counts {
         uint64_t packets, jumps;  // jumps: it came too late or far too early and had to begin anew
         double ppm;               // how far the clock of the output is off
+        double ahead;             // ms: so long before its time the own output gets the sound, at least
     };
 
     static std::wstring driver();  // the program that plugs the own output in, empty: not installed
 
     int port() const { return port_; }  // where the own output listens, for tests
 
-    Counts counts() const { return {packets_, jumps_, ppm_}; }
+    Counts counts() const { return {packets_, jumps_, ppm_, ahead_}; }
 
 private:
     void stop();
@@ -56,7 +57,7 @@ private:
     std::atomic<HRESULT> why_{S_OK};
     std::atomic<int> port_{0};
     std::atomic<uint64_t> packets_{0}, jumps_{0};
-    std::atomic<double> ppm_{0};
+    std::atomic<double> ppm_{0}, ahead_{0};
     Turn turn_;
 };
 

@@ -24,7 +24,7 @@ In detail:
 
 - **There is no account, no statistics and no search for updates.** Tonewire does not contact its makers.
 - **While sending is off,** which is how it comes, Tonewire only listens. Windows tells the network which streams it wants to have, as with every receiver.
-- **While sending is on,** the sound of the outputs goes into the networks where you allowed it, and with it an announcement, so that others can find it. The announcement contains the name that you gave, the network address of the PC, the addresses and channels of the streams, and which clock they follow. Without a clock in the network, that is the hardware address (MAC) of the network port.
+- **While sending is on,** the sound of the outputs goes into the networks where you allowed it, and what other programs play in Windows, if you chose that, and with it an announcement, so that others can find it. The announcement contains the name that you gave, the network address of the PC, the addresses and channels of the streams, and which clock they follow. Without a clock in the network, that is the hardware address (MAC) of the network port.
 - **To recognize a network,** Tonewire asks its router for its hardware address, as Windows does all the time, but only while sending is on. It remembers a check number made from it, the address range, your answer and the day, never the hardware address itself.
 - **Settings and the log** stay on your PC, in `%LOCALAPPDATA%\Tonewire`.
 

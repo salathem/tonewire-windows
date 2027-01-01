@@ -9,6 +9,7 @@ A sound card for your network cable. Audio programs on a Windows PC can use soun
 - **An ASIO device with 2, 4, 8, 16, 32 or 64 inputs and outputs** for every audio program that knows ASIO.
 - **Receives AES67 streams** (48 kHz, L24 or L16, 1 to 8 channels, packets of 1 ms) and finds announced ones by itself.
 - **Sends** the outputs as streams of up to 8 channels. This is off until somebody turns it on.
+- **Sends what other programs play in Windows**, if you want that, also from programs that do not know ASIO.
 - **Runs by itself.** Set it up once. It starts with Windows, connects again after a pulled cable, follows a sender that moves or changes its channels, and opens again what is stuck.
 - **Says what is wrong**, and what to do about it. English and German, as Windows itself.
 
@@ -42,7 +43,7 @@ You need Windows 10 (1809 or later) or Windows 11, 64 bit, and a network cable. 
 
 If **Smart App Control** is on (Windows 11), it blocks every program without a signature, and there is no exception for single programs. Then Tonewire does not work on that PC. We do not advise turning it off for this.
 
-**What the installer changes:** it copies the program to `C:\Program Files\Tonewire`, registers the ASIO driver, starts Tonewire with Windows (you can untick that), adds an entry to the start menu, and adds one firewall rule: only this program, only UDP ports 5004, 9875, 319 and 320, only from the local network, only incoming. There is no driver in the kernel, no account, no update service, and nothing is sent to us, see [privacy](docs/code-signing-policy.md#privacy).
+**What the installer changes:** it copies the program to `C:\Program Files\Tonewire`, registers the ASIO driver, starts Tonewire with Windows (you can untick that), adds an entry to the start menu, and adds one firewall rule: only this program, only UDP ports 5004, 9875, 319 and 320, only from the local network, only incoming. Tonewire has no driver in the kernel, no account, no update service, and nothing is sent to us, see [privacy](docs/code-signing-policy.md#privacy).
 
 **To remove it:** Windows Settings, Apps, Tonewire. Your settings stay in `%LOCALAPPDATA%\Tonewire` until you delete that folder.
 
@@ -65,6 +66,13 @@ gh attestation verify .\Tonewire-2.7.0-setup.exe --repo salathem/tonewire-window
 **Latency.** The default for receiving is 50 ms. For a livestream take 200 ms, for hearing yourself as little as your PC allows (3 ms is the smallest). If the window counts *late* packets, take more. Against *lost* packets, a higher latency does not help: check the cable, the switch, and what else keeps the PC busy.
 
 **Sending in somebody else's network.** Ask first. In each new network, Tonewire asks you whether to send there, and nothing goes out before you say yes. It listens before it sends, never uses an address that is taken, never sends over Wi-Fi, and never becomes the clock of the network. But your streams still use the bandwidth of others.
+
+**Sound of Windows.** Some programs do not know ASIO, a browser for example. In the settings, choose at *Sound of Windows* the output where they play. Tonewire then sends that on outputs 1 and 2, and it still comes out there.
+
+- **Every sound on that output goes out**, also the one of a new mail. Turn such sounds off, or let them play on another output.
+- As soon as a program plays into the ASIO card, only that one is sent. 2 seconds after it has become quiet, Windows comes again.
+- You cannot listen over the output that is being sent, or the sound would go around in circles. If another program plays on that output what Tonewire receives, the same happens, so avoid that.
+- The mute button and the volume of the output do not change what is sent if the sound card does that itself, as most USB cards do.
 
 **A PC that never moves** does not need the question. Right-click the icon next to the clock and untick *Ask first in new networks*. Then Tonewire sends at once in every network, also before it knows which one it is. “Not here” still counts.
 
@@ -93,7 +101,7 @@ iscc installer\tonewire.iss            the installer, with Inno Setup 6
 
 | Folder | What it is |
 |---|---|
-| `app` | The window, the icon next to the clock, listening to single channels |
+| `app` | The window, the icon next to the clock, listening to single channels, the sound of Windows |
 | `net` | Finding, receiving and sending streams, following a clock |
 | `core` | Settings, and the memory that the app shares with the driver |
 | `driver` | The ASIO driver, as thin as possible |

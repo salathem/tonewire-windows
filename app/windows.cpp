@@ -192,6 +192,8 @@ HRESULT WindowsSound::ownSession(Shared* s) {
         packets_ += (uint64_t)n / (kRate / 8000);
         if (next >= 0 && from != next) ++jumps_;
         next = from + n;
+        const double lead = ((double)from - now()) * 1000 / kRate;
+        ahead_ = lead < ahead_ || !(packets_ % 8000) ? lead : ahead_.load();
         bool loud = false;
         for (int k = 0; k < kSides; ++k) {
             tone[k].resize((size_t)n);
