@@ -656,7 +656,7 @@ static void sliding() {
     }
     for (const double hz : {100.0, 997.0, 15000.0, 20000.0}) {
         Glide glide(1);
-        for (int i = 0; i < 2000; ++i) glide.aim(i < 100 ? 0 : 0.0005, 0.01);  // and now it stays at this rate
+        for (int i = 0; i < 2000; ++i) glide.aim(i < 100 ? 0 : 0.0005, 0.01);  // stays at this rate then
         std::vector<float> in(480), out;
         for (int p = 0; p < 300; ++p) {
             for (int i = 0; i < 480; ++i)
@@ -665,7 +665,8 @@ static void sliding() {
         }
         out.erase(out.begin(), out.begin() + 4800);
         const double rest = besides(out, hz * (1 + glide.ppm() * 1e-6));
-        sprintf_s(t, "%.0f Hz, %.1f ppm slower: %.0f dB besides the tone, level %.4f", hz, glide.ppm(), rest, top(out));
+        sprintf_s(t, "%.0f Hz, %.1f ppm slower: %.0f dB besides the tone, level %.4f", hz, glide.ppm(), rest,
+                  top(out));
         check(glide.ppm() > 50 && rest < -100 && std::fabs(top(out) - 0.5) < 0.005, t);
     }
 }
@@ -675,7 +676,8 @@ static void turns() {
     const auto s = std::make_unique<Shared>();
     const uint32_t me = GetCurrentProcessId();
     Turn turn;
-    check(!turn.mine(s.get(), false) && turn.mine(s.get(), true) && s->txPid == me && turn.mine(s.get(), false),
+    check(!turn.mine(s.get(), false) && turn.mine(s.get(), true) && s->txPid == me &&
+              turn.mine(s.get(), false),
           "sending: the first one that really plays has the place");
     Turn::give(s.get());
     check(s->txPid == 0, "given back at once");

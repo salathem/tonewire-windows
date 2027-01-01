@@ -3,6 +3,7 @@
 
 #include "windows.h"
 #include "../core/glide.h"
+#include "usbcard.h"
 #include "wasapi.h"
 
 // Why not the newer way of Windows to take the sound of all programs, whatever output it goes to (process
@@ -20,13 +21,16 @@ static int32_t left24(float x) {  // 24 bit, left-aligned in 32
     return (int32_t)std::lround(std::clamp((double)x, -1.0, 8388607.0 / 8388608.0) * 8388608.0) * 256;
 }
 
-// Somebody plays into the card itself.
-static bool cardPlays(const Shared* s) {
+// May this be sent now? Not while somebody plays into the card itself.
+bool WindowsSound::mine(Shared* s, bool loud) {
     const uint32_t me = GetCurrentProcessId();
     const int64_t j = msNow();
     for (const auto& c : s->client)
-        if (c.pid && c.pid != me && c.plays && j - c.seen < 2000) return true;
-    return false;
+        if (c.pid && c.pid != me && c.plays && j - c.seen < 2000) {
+            Turn::give(s);
+            return false;
+        }
+    return turn_.mine(s, loud);
 }
 
 void WindowsSound::take(const std::wstring& output) {
@@ -53,11 +57,13 @@ void WindowsSound::run() {
     audioPriority(L"Tonewire Windows sound");
     SharedMemory memory;
     while (!quit_) {
-        const HRESULT h = memory.open() ? session(memory.get()) : E_OUTOFMEMORY;
+        const HRESULT h = !memory.open()           ? E_OUTOFMEMORY
+                          : output_ == kOwnOutput ? ownSession(memory.get())
+                                                  : session(memory.get());
         if (memory.get()) Turn::give(memory.get());
         if (quit_) break;
         why_ = h;
-        state_ = outputGone(h) ? Gone : Failed;
+        state_ = outputGone(h) || h == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? Gone : Failed;
         for (int i = 0; i < 20 && !quit_; ++i) Sleep(50);
     }
 }
@@ -73,7 +79,6 @@ HRESULT WindowsSound::session(Shared* s) {
     if (h) return h;
     state_ = Runs;
     Glide glide(kSides);
-    Turn turn;
     Writer writer(kSides);
     std::vector<float> in, out;
     std::vector<int32_t> tone[kSides];
@@ -128,9 +133,7 @@ HRESULT WindowsSound::session(Shared* s) {
                     loud = loud || x;
                 }
             }
-            if (cardPlays(s))
-                Turn::give(s);
-            else if (turn.mine(s, loud))
+            if (mine(s, loud))
                 writer.write(s, next, m, [&](int ch) { return tone[ch].data(); });
             next += m;
         }
@@ -143,6 +146,80 @@ HRESULT WindowsSound::session(Shared* s) {
     }
     client->Stop();
     return h;
+}
+
+std::wstring WindowsSound::driver() {
+    wchar_t b[MAX_PATH];
+    const bool test = GetEnvironmentVariableW(L"TONEWIRE_NAME", b, MAX_PATH) > 0;
+    if (const DWORD n = GetEnvironmentVariableW(L"TONEWIRE_USBIP", b, MAX_PATH); test && n && n < MAX_PATH)
+        return b;
+    const DWORD n = GetEnvironmentVariableW(L"ProgramFiles", b, MAX_PATH);
+    if (!n || n >= MAX_PATH) return L"";
+    const std::wstring file = std::wstring(b) + L"\\USBip\\usbip.exe";
+    return GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES ? L"" : file;
+}
+
+// Plugs the card in. In the usual way of receiving, version 0.9.8.1 of the driver has crashed Windows
+// (https://github.com/vadimgrn/usbip-win2/issues/209), not in this one.
+static HRESULT plugIn(const std::wstring& driver, int port, const std::atomic<bool>& quit) {
+    std::wstring line = L"\"" + driver + L"\" --tcp-port " + std::to_wstring(port) +
+                        L" attach --remote 127.0.0.1 --bus-id 1-1 --once --terse --receive-mode low-latency";
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION p{};
+    if (!CreateProcessW(driver.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        nullptr, &si, &p))
+        return HRESULT_FROM_WIN32(GetLastError());
+    DWORD code = STILL_ACTIVE;
+    for (int i = 0; i < 200 && !quit && WaitForSingleObject(p.hProcess, 100); ++i) {}
+    GetExitCodeProcess(p.hProcess, &code);
+    if (code == STILL_ACTIVE) TerminateProcess(p.hProcess, 1);
+    CloseHandle(p.hThread);
+    CloseHandle(p.hProcess);
+    return code ? E_FAIL : S_OK;
+}
+
+HRESULT WindowsSound::ownSession(Shared* s) {
+    // Without a time line (right after the start) the card runs by the clock of this PC.
+    auto now = [s] {
+        Clock c;
+        const int64_t t = qpcNow();
+        return readClock(s, c) ? at(c, t) : (double)t / qpcFreq() * kRate;
+    };
+    Writer writer(kSides);
+    std::vector<int32_t> tone[kSides];
+    int64_t next = -1;
+    UsbCard card(now, [&](int64_t from, const int32_t* x, int n) {
+        packets_ += (uint64_t)n / (kRate / 8000);
+        if (next >= 0 && from != next) ++jumps_;
+        next = from + n;
+        bool loud = false;
+        for (int k = 0; k < kSides; ++k) {
+            tone[k].resize((size_t)n);
+            for (int i = 0; i < n; ++i) {
+                tone[k][(size_t)i] = x[i * kSides + k];
+                loud = loud || x[i * kSides + k] >> 8;
+            }
+        }
+        if (mine(s, loud))
+            writer.write(s, from + s->txBuffer, n, [&](int ch) { return tone[ch].data(); });
+    });
+    const int port = card.start();
+    if (!port) return HRESULT_FROM_WIN32(WSAGetLastError());
+    port_ = port;
+    const std::wstring file = driver();
+    if (file.empty()) return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    for (int64_t gone = 0; !quit_;) {
+        if (card.plugged()) {
+            state_ = Runs;
+            gone = 0;
+        } else if (!gone || msNow() - gone > 5000) {  // pulled out by somebody else: once more
+            const HRESULT h = plugIn(file, port, quit_);
+            if (h && !card.plugged()) return h;
+            gone = msNow();
+        }
+        Sleep(50);
+    }
+    return S_OK;
 }
 
 }  // namespace tw

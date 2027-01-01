@@ -102,7 +102,7 @@ int main(int c, char** v) {
     }
     WindowsSound windows;
     windows.take(set.tx.on ? set.tx.windows : L"");
-    int sound = 0;
+    int sound = 0, port = 0;
     SetConsoleCtrlHandler(onKey, TRUE);
     const double seconds = opt("--seconds", 0), every = opt("--every", 0);
     const ULONGLONG t0 = GetTickCount64();
@@ -156,12 +156,17 @@ int main(int c, char** v) {
                    (unsigned long)windows.why());
             fflush(stdout);
         }
+        if (windows.port() != port) {
+            port = windows.port();
+            printf("[%.1f s] own output: port %d\n", now, port);
+            fflush(stdout);
+        }
         if (every > 0 && now >= next) {
             next += every;
             if (!set.tx.windows.empty()) {
                 const auto q = windows.counts();
-                printf("[%.1f s] sound of Windows: %llu packets, %llu jumps, %+.1f ppm\n", now, q.packets, q.jumps,
-                       q.ppm);
+                printf("[%.1f s] sound of Windows: %llu packets, %llu jumps, %+.1f ppm\n", now, q.packets,
+                       q.jumps, q.ppm);
             }
             for (int i = 0; i < kMaxRx; ++i)
                 if (!i || s->rx[i].channels) line(s, i);

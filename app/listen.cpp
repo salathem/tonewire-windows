@@ -2,6 +2,7 @@
 // Copyright 2026 The Tonewire authors
 
 #include "listen.h"
+#include "usbcard.h"
 #include "words.h"
 #include <cmath>
 #include <cstdio>
@@ -89,6 +90,10 @@ void Tap::render(float* o, int n, int64_t now) {
     }
 }
 
+// Which device an output belongs to, as in the device manager.
+static const PROPERTYKEY kDevice = {
+    {0xb3f8fa53, 0x0004, 0x438e, {0x90, 0x03, 0x51, 0xa4, 0x6e, 0x13, 0x9b, 0xfc}}, 2};
+
 std::vector<Listener::Output> Listener::outputs() {
     Com com;
     std::vector<Output> l;
@@ -109,10 +114,14 @@ std::vector<Listener::Output> Listener::outputs() {
         CoTaskMemFree(id);
         PROPVARIANT v;
         PropVariantInit(&v);
-        if (!d->OpenPropertyStore(STGM_READ, &p) && !p->GetValue(PKEY_Device_FriendlyName, &v) &&
-            v.vt == VT_LPWSTR)
-            o.name = v.pwszVal;
+        const bool open = !d->OpenPropertyStore(STGM_READ, &p);
+        if (open && !p->GetValue(PKEY_Device_FriendlyName, &v) && v.vt == VT_LPWSTR) o.name = v.pwszVal;
         PropVariantClear(&v);
+        // Never our own one: what is heard there would go out again, and around in circles.
+        const bool ours =
+            open && !p->GetValue(kDevice, &v) && v.vt == VT_LPWSTR && wcsstr(v.pwszVal, kUsbCard);
+        PropVariantClear(&v);
+        if (ours) continue;
         if (o.name.empty()) o.name = tr(L"(no name)");
         l.push_back(o);
     }

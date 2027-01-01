@@ -985,6 +985,11 @@ void fillSetup() {
     t = {tr(L"(do not send)")};
     at = 0;
     g_windows = {{}};
+    if (!WindowsSound::driver().empty() || s.tx.windows == kOwnOutput) {
+        t.push_back(tr(L"“Tonewire” as an output of its own"));
+        g_windows.push_back({kOwnOutput, L"Tonewire"});
+        if (s.tx.windows == kOwnOutput) at = 1;
+    }
     for (const auto& o : Listener::outputs()) {
         t.push_back(o.name);
         g_windows.push_back(o);

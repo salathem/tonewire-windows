@@ -308,15 +308,19 @@ Status App::sending() const {
         return {Light::Grey, tr(L"Off in this network"),
                 tr(L"Nothing goes out here, because the answer was “Not here”. Receiving goes on."), true,
                 Question::Refused};
-    if (const auto w = windows.state(); w == WindowsSound::Gone || w == WindowsSound::Failed)
-        return {Light::Orange, tr(L"The sound of Windows is missing"),
-                format(w == WindowsSound::Gone
-                           ? tr(L"The output “%ls” is not there. Plug it in, or choose another one at “Sound of "
-                                L"Windows” under “Change settings …”. What plays into the card goes out.")
-                           : tr(L"The output “%ls” cannot be opened. Tonewire tries again every second. What "
-                                L"plays into the card goes out."),
-                       set.tx.windowsName.c_str()),
+    if (const auto w = windows.state(); w == WindowsSound::Gone || w == WindowsSound::Failed) {
+        const wchar_t* t =
+            w == WindowsSound::Failed
+                ? tr(L"The output “%ls” cannot be opened. Tonewire tries again every second. What plays into the "
+                     L"card goes out.")
+            : set.tx.windows == kOwnOutput
+                ? tr(L"The output “%ls” needs usbip-win2, a program by somebody else, and it is not installed. "
+                     L"What plays into the card goes out.")
+                : tr(L"The output “%ls” is not there. Plug it in, or choose another one at “Sound of Windows” "
+                     L"under “Change settings …”. What plays into the card goes out.");
+        return {Light::Orange, tr(L"The sound of Windows is missing"), format(t, set.tx.windowsName.c_str()),
                 true};
+    }
     const std::wstring idle =
         !set.tx.windows.empty()
             ? format(tr(L" What plays on “%ls” goes out, too."), set.tx.windowsName.c_str())

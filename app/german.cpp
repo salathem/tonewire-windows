@@ -243,6 +243,11 @@ static const std::unordered_map<std::wstring_view, const wchar_t*> kGerman = {
      L"out.",
      L"Der Ausgang «%ls» lässt sich nicht öffnen. Tonewire versucht es jede Sekunde neu. Was in die Karte "
      L"spielt, geht hinaus."},
+    {L"The output “%ls” needs usbip-win2, a program by somebody else, and it is not installed. What plays "
+     L"into the card goes out.",
+     L"Der Ausgang «%ls» braucht usbip-win2, ein fremdes Programm, und das ist nicht eingerichtet. Was in die "
+     L"Karte spielt, geht hinaus."},
+    {L"“Tonewire” as an output of its own", L"«Tonewire» als eigener Ausgang"},
     {L"Sound of Windows: “", L"Ton von Windows: «"},
     {L"Sound of Windows: not sent", L"Ton von Windows: wird nicht gesendet"},
     {L"Sound of Windows", L"Ton von Windows"},

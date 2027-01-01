@@ -462,13 +462,32 @@ def windows():
     with open(window.ini, "w", encoding="utf-16", newline="\r\n") as out:
         out.write(text)
     title = "The sound of Windows is missing"
-    check(window.wait_for(lambda: title in window.read(HEAD_SENDING)), "an output that is gone: the light says so",
-          window.read(HEAD_SENDING))
+    told = window.wait_for(lambda: title in window.read(HEAD_SENDING))
+    check(told, "an output that is gone: the light says so", window.read(HEAD_SENDING))
     window.press(SETTINGS)
     check(window.read(WINDOWS) == chosen[2] + " (missing)", "the settings say so, too", window.read(WINDOWS))
     window.menu(WINDOWS, 0)
     window.press(DONE)
     check("Windows=" not in window.saved() and title not in window.read(HEAD_SENDING), "switched off again")
+    check(window.end(), "ends clean")
+
+
+def own_output():
+    """An output of its own in Windows: only if there is a driver for it. Here another program stands in."""
+    file = os.path.join(BUILD, "plug.exe")
+    window = Window("own", settings(2, base="239.78.213.1"), TONEWIRE_USBIP=file)
+    window.press(SETTINGS)
+    lines = window.menu(WINDOWS, 1)
+    window.press(DONE)
+    check("Tonewire" in lines[1] and "Windows=own\n" in window.saved(), "can be chosen", lines)
+    asked = os.path.join(window.folder, "plug.txt")
+    check(window.wait_for(lambda: os.path.exists(asked)), "asks for the driver")
+    check(window.end(), "ends clean")
+    window = Window("own", settings(2, base="239.78.213.1") + "Windows=own\nWindowsName=Tonewire\n",
+                    ProgramFiles="C:\\nothing")
+    title = "The sound of Windows is missing"
+    told = window.wait_for(lambda: title in window.read(HEAD_SENDING))
+    check(told, "without the driver: the light says so", window.read(HEAD_SENDING))
     check(window.end(), "ends clean")
 
 
@@ -832,7 +851,8 @@ def pictures():
     check(all(window.end() for window in windows), "ends clean")
 
 
-CASES = [pages, questions, keys, finding, hearing, windows, networks, menu, restart, deaf, sizes, languages]
+CASES = [pages, questions, keys, finding, hearing, windows, own_output, networks,
+         menu, restart, deaf, sizes, languages]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
