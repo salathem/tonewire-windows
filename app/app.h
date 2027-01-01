@@ -39,6 +39,12 @@ struct App {
     std::wstring elsewhere, elsewhereName;  // this stream was found at another address, but in another format
     std::wstring removed;                   // a stream was taken off the list: which one, why, and what helps
     std::wstring warning;                   // sound arrives, but not clean
+    Watcher watcher;                        // begins again by itself with what is stuck
+
+    bool running() const;  // sound goes out or comes in right now
+    // Ends this program at once, and the guard starts it again. No stream is taken back, so that receivers
+    // keep them. tries: what the watcher has to remember, 0: a person wanted it
+    void restart(Part p = Part::Engine, int tries = 0);
 
     int64_t agreed = 0;       // when the user switched sending on: that is also the answer for this network
     bool agreedAgain = false;  // even if the answer was no before
@@ -61,6 +67,7 @@ struct App {
     Status receiving() const, sending() const;  // for the two fields of the window
     Status status() const;                      // both in one, for the icon next to the clock and the log
     bool network(Status& z) const;              // true: something that stops both
+    bool again(Part p, Status& z) const;        // true: this part was stuck and begins again
     std::wstring programs() const;              // which audio programs use the driver
 };
 
@@ -75,6 +82,7 @@ std::wstring windowClass();
 bool createWindow();
 void showWindow();
 void tick();                 // every 200 ms
+void vanish();               // before the program ends without a goodbye
 bool dialogMessage(MSG* m);  // keys for moving between the controls
 void trayIcon(bool again = false);
 constexpr UINT WM_TRAY = WM_APP + 1, WM_SHOW = WM_APP + 2;

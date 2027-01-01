@@ -253,6 +253,7 @@ bool Settings::load(const std::wstring& file) {
     tx.base = utf8(text(S, L"Address"));
     if (!validTxBase(tx.base)) tx.base.clear();
     tx.on = number(S, L"On", 0, 0, 1) == 1 && !tx.base.empty();
+    tx.askFirst = number(S, L"AskFirst", 1, 0, 1) == 1;
     tx.lastUsed = utf8(text(S, L"LastUsed"));
     tx.port = number(S, L"Port", 5004, 1024, 65534);
     tx.bufferMs = number(S, L"BufferMs", 10, kMinTxMs, kMaxTxMs);
@@ -313,6 +314,7 @@ bool Settings::save(const std::wstring& file) const {
     }
     t += L"\r\n[Send]\r\n";
     num(L"On", tx.on);
+    num(L"AskFirst", tx.askFirst);
     line(L"Address", wide(tx.base));
     num(L"Port", tx.port);
     line(L"LastUsed", tx.on ? wide(tx.lastUsed) : L"");

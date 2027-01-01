@@ -71,7 +71,7 @@ class Run:
         """Writes Tonewire.ini. rx entries: g group, p port, k channels, f first input."""
         cfg = self.settings
         lines = ["[Interface]", "Ready=1", f"Name={cfg.get('name', 'Test')}", f"Channels={cfg['size']}",
-                 "Adapter=127.0.0.1", f"BufferMs={cfg['latency']}"]
+                 f"Adapter={cfg.get('adapter', '127.0.0.1')}", f"BufferMs={cfg['latency']}"]
         for i, s in enumerate(cfg["rx"], 1):
             lines += [f"[Receive{i}]", f"Name={s.get('name', f'S{i}')}", f"Group={s['g']}", f"Port={s['p']}",
                       f"Channels={s['k']}", f"First={s['f']}", f"Format={s.get('format', 'L24')}"]
@@ -83,9 +83,11 @@ class Run:
         if x:
             last = ""
             if x.get("resume", 1):
-                last = "%s:%d@/127.0.0.1 %d" % (x["g"], x["p"], max(1, cfg["size"] // 8))
+                place = "#%d" % x["id"] if "id" in x else ""
+                last = "%s:%d@/127.0.0.1%s %d" % (x["g"], x["p"], place, max(1, cfg["size"] // 8))
             lines += ["[Send]", "On=1", f"Address={x['g']}", f"Port={x['p']}", f"LastUsed={last}",
-                      f"PtpPort={x['ptp']}", f"CheckSeconds={x.get('check', 3)}"]
+                      f"PtpPort={x['ptp']}", f"CheckSeconds={x.get('check', 3)}",
+                      f"AskFirst={x.get('ask', 1)}"]
             if "session" in x:
                 lines.append(f"Session={x['session']}")
             if "ms" in x:
@@ -1205,6 +1207,150 @@ def network_sleep(n, num):
     return new[0] == 0 and last_state(rx) == "new network", dict(after_waking=new, sent=len(lan.sound))
 
 
+def question_off(n, num):
+    """The question is switched off, for a PC that never moves: it sends at once in every network.
+
+    Cable in, an address of its own, a router, a clock: the sound goes on through all of it. A no counts.
+    """
+    app = Run(n, num, channels=0, send=num)
+    lan = Lan(app)
+    app.settings["tx"].update(ask=0, resume=1)
+    app.save()
+    lan.set(link=0)
+    rx = app.receiver(60)
+    app.wait(rx)
+    time.sleep(2)
+    nothing = lan.after(0)[0]
+    t = lan.set("", ip="169.254.7.7")
+    app.wait(rx, "sending: own clock")
+    first = min((x - t for x in lan.sound), default=99)
+    time.sleep(2)
+    with open(lan.file, "w") as f:  # an address, and the router does not answer yet
+        f.write("link=1 ip=10.9.8.7/24 gateway=10.9.8.1 router=")
+    time.sleep(2)
+    lan.set(Lan.HOME)
+    time.sleep(1)
+    app.source("--ptp", "--ptp-port", app.settings["tx"]["ptp"], "--seconds", 12, channels=2)
+    app.wait(rx, "sending: in sync")
+    sound = list(lan.sound)
+    gap = max(b - a for a, b in zip(sound, sound[1:]))
+    states = re.findall(r"sending: (.*)", text(rx))
+    lan.answer(rx, False)
+    time.sleep(1.5)
+    t = time.time()
+    time.sleep(2)
+    refused = lan.after(t)[0] == 0 and last_state(rx) == "not here"
+    rx.kill()
+    t = time.time()
+    rx2 = app.receiver(30, "receiver2")
+    app.wait(rx2, "sending: not here")
+    again = lan.after(t)[0]
+    app.finish()
+    lan.stop()
+    # Without a clock in the network it waits 2.5 s for one, in every network.
+    ok = (nothing == 0 and first < 3.2 and gap < 0.25 and refused and again == 0
+          and not any(s in ("new network", "checking") for s in states))
+    return ok, dict(first=round(first, 2), longest_gap=round(gap, 3), states=states, refused=refused,
+                    after_restart=again)
+
+
+def start_before_router(n, num):
+    """The PC is on long before the console, which is also the router and the clock. This network is known.
+
+    No cable, an address of its own, the real one with a silent router, the router, and the clock last.
+    """
+    app = Run(n, num, channels=0, send=num)
+    lan = Lan(app)
+    lan.set(Lan.HOME)
+    rx = app.receiver(60)
+    app.wait(rx, "sending: new network")
+    found = re.findall(r"network: ([0-9a-f]{16}) ", text(rx))[-1]
+    lan.answer(rx, True)
+    app.wait(rx, "sending: own clock")
+    rx.kill()
+    app.settings["tx"].update(resume=1, id=int(found, 16))
+    app.save()
+    lan.set(link=0)
+    time.sleep(0.5)
+    t = time.time()
+    rx = app.receiver(60, "receiver2")
+    app.wait(rx)
+    time.sleep(2)
+    lan.set("", ip="169.254.7.7")
+    time.sleep(8)  # longer than it takes to decide that there is no router
+    with open(lan.file, "w") as f:
+        f.write("link=1 ip=10.9.8.7/24 gateway=10.9.8.1 router=")
+    time.sleep(3)
+    early = lan.after(t)[0]
+    t = lan.set(Lan.HOME)
+    app.wait(rx, "sending: own clock")
+    time.sleep(0.5)
+    first = min((x - t for x in lan.sound if x > t), default=99)
+    app.source("--ptp", "--ptp-port", app.settings["tx"]["ptp"], "--seconds", 12, channels=2)
+    app.wait(rx, "sending: in sync")
+    time.sleep(1)
+    named = "ts-refclk:ptp=" in text(rx)
+    states = re.findall(r"sending: (.*)", text(rx))
+    app.finish()
+    lan.stop()
+    # Without a clock it waits 2.5 s for one, but does not listen for other senders again.
+    return (early == 0 and first < 3.2 and named and "checking" not in states,
+            dict(before_router=early, sound_after_router=round(first, 2), states=states))
+
+
+def adapter_last(n, num):
+    """Receiving starts without any network port. It appears later, and the stream last of all."""
+    app = Run(n, num)
+    app.settings["adapter"] = "10.255.255.254"
+    app.save()
+    rx = app.receiver(40)
+    app.wait(rx, "net no adapter")
+    time.sleep(3)
+    app.settings["adapter"] = "127.0.0.1"
+    app.save()
+    app.wait(rx, "net ok")
+    time.sleep(6)
+    t = time.time()
+    app.source("--pattern", "--seconds", 16)
+    app.wait(rx, "Playing")
+    took = time.time() - t
+    host = app.host(8)
+    app.finish()
+    res = results(host)
+    res["seconds"] = round(took, 1)
+    return took < 4 and res["wrong"] == 0 and res["good"] > 7 * 48000, res
+
+
+def broken_off(n, num):
+    """Silence in the middle of the sound with every packet there is named, a pause of the packets is not."""
+    app = Run(n, num)
+    rx = app.receiver(20)
+    app.wait(rx)
+    app.source("--mute", "5:300", "--pause", "8:0.3", "--seconds", 12)
+    app.wait(rx, "Playing")
+    app.finish()
+    found = re.findall(r"broke off (\d+) times, at most (\d+) ms", text(rx))
+    return len(found) == 1 and found[0][0] == "1" and abs(int(found[0][1]) - 300) <= 1, dict(found=found)
+
+
+def rejoins(n, num):
+    """A missing stream: joins again every 3 s in the first minute, then every 15 s. Comes back at once."""
+    app = Run(n, num)
+    rx = app.receiver(130)
+    app.wait(rx)
+    time.sleep(60)
+    early = counter(rx, "joins")
+    time.sleep(45)
+    late = counter(rx, "joins") - early
+    t = time.time()
+    app.source("--pattern", "--seconds", 8)
+    app.wait(rx, "Playing")
+    took = time.time() - t
+    app.finish()
+    return 17 <= early <= 22 and 2 <= late <= 5 and took < 3, dict(first_minute=early, next_45_s=late,
+                                                                    back=round(took, 1))
+
+
 def stale_audio(n, num):
     """A program with 16 channels dies, one with 8 goes on, the card has 16 again.
 
@@ -1247,7 +1393,7 @@ def announce(n, num, with_ptp):
     master = Run(n + "_T", num + 100)
     if with_ptp:
         master.source("--ptp", "--ptp-port", app.settings["tx"]["ptp"], "--seconds", 14)
-    seen, clocks, deletions, off = {}, [], 0, False
+    seen, clocks, deletions, off, times = {}, [], 0, False, []
     end = time.time() + (38 if with_ptp else 12)
     while time.time() < end:
         if time.time() > end - 3 and not off:
@@ -1266,6 +1412,8 @@ def announce(n, num, with_ptp):
         x = d[24:].decode()
         name = re.search(r"s=(.*)\r", x)[1]
         seen[name] = x
+        if name == n + " 1\u20138":
+            times.append(time.time())
         if "ts-refclk:ptp=IEEE1588-2008:00-50-C2-FF-FE-00-00-01:0\r\na=mediaclk:direct=0" in x:
             clock = "ptp"
         elif "mediaclk:sender" in x:
@@ -1276,12 +1424,13 @@ def announce(n, num, with_ptp):
             clocks.append(clock)
     app.finish()
     master.finish()
+    gaps = [round(b - a, 1) for a, b in zip(times, times[1:])]  # a change is announced at once
     ordered = sorted(seen, key=lambda name: int(re.search(r" (\d+)\u2013", name)[1]))
     ok = (set(seen) == {n + " 1\u20138", n + " 9\u201316"}
           and clocks == (["ptp", "own"] if with_ptp else ["own"])
-          and deletions >= 6
+          and deletions >= 6 and max(gaps, default=0) < 11.3 and (not with_ptp or any(x > 8.9 for x in gaps))
           and all("239.77.%d.%d/1" % (100 + num, i + 1) in seen[name] for i, name in enumerate(ordered)))
-    return ok, dict(names=sorted(seen), clocks=clocks, deletions=deletions)
+    return ok, dict(names=sorted(seen), clocks=clocks, deletions=deletions, gaps=gaps)
 
 
 def new_size(n, num):
@@ -1565,6 +1714,11 @@ CASES = {
     "network_no": network_no,
     "network_cable": network_cable,
     "network_sleep": network_sleep,
+    "question_off": question_off,
+    "start_before_router": start_before_router,
+    "adapter_last": adapter_last,
+    "broken_off": broken_off,
+    "rejoins": rejoins,
 }
 
 

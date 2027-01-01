@@ -24,6 +24,19 @@ public:
     void stop();
     void configure(
         const std::vector<RxConfig>& streams);  // any time, any thread; unchanged streams are not disturbed
+
+    void reopen() { reopen_ = true; }  // new ports, as after a start
+
+    void news() { news_ = msNow(); }  // something changed in the network: look for missing streams at once
+
+    // A stream was silent for a moment in the middle of its sound, with every packet there: that comes from
+    // the sender.
+    struct Hole {
+        uint64_t count = 0;
+        uint32_t longest = 0, at = 0;  // ms. at: length of the last one
+    };
+
+    Hole takeHole(int stream);  // since the last call
 private:
     struct Stream {
         bool used = false;
@@ -48,7 +61,7 @@ private:
         int64_t trialSince = 0;
         // Membership
         bool joined = false, quick = false;
-        int64_t joinedAt = 0, quickAt = 0;
+        int64_t joinedAt = 0, quickAt = 0, missingSince = 0;
         // Arrival: the most punctual packet of each window counts
         int64_t begin = 0;
         double max = -1e18;
@@ -59,6 +72,8 @@ private:
         int32_t peak[kStreamChannels] = {};
         double margin = 1e9, marginOld = 1e9, least = 1e9;
         int64_t settled = 0;  // settled: from here on the reserve counts
+        int64_t silentFrom = 0;  // the sound broke off here, 0: it did not
+        int32_t before = 0;      // peak of the packet before
     };
 
     struct Port {
@@ -88,7 +103,10 @@ private:
     std::atomic<bool> quit_{false};
     std::mutex lock_;
     std::vector<RxConfig> wanted_;
-    std::atomic<bool> changed_{false};
+    std::atomic<bool> changed_{false}, reopen_{false};
+    std::atomic<int64_t> news_{0};
+    std::mutex holeLock_;
+    Hole hole_[kMaxRx];
     Stream stream_[kMaxRx];
     std::vector<Port> ports_;
     void* event_ = nullptr;

@@ -7,6 +7,7 @@
 #include "../app/listen.h"
 #include "../net/gate.h"
 #include "../net/sender.h"
+#include "../net/watcher.h"
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -43,7 +44,7 @@ struct Trip {
         for (const int64_t end = now + ms; now < end;) {
             now += 50;
             if (answers) f.round = judge.round();
-            here = judge.step(f, s.networks, now);
+            here = judge.step(f, s.networks, now, s.tx.askFirst);
         }
         return here.verdict;
     }
@@ -163,17 +164,98 @@ static void networks() {
               "network: virtual routers look alike: our own address counts, too");
     }
     {
+        // Seen on a Mac: just after plugging in, the address went away once more for 2.6 s, with the cable in.
+        // Windows may even take one of its own (169.254) for that time.
+        bool asked = false, sends = true;
+        for (const bool own : {false, true})
+            for (const int after : {50, 1000, 4900}) {
+                Trip t;
+                t.plug(me, gate, home);
+                t.pass(100);
+                t.answer(true);
+                t.pull();
+                t.pass(61000);
+                const auto watch = [&](int ms) {
+                    for (int i = 0; i < ms; i += 50) asked |= t.pass(50) == V::Ask;
+                };
+                t.plug(me, gate, home);
+                watch(after);
+                if (own)
+                    t.plug(Trip::ip(169, 254, 7, 7), 0, "");
+                else
+                    t.pull();
+                watch(2600);
+                t.plug(me, gate, home);
+                watch(200);
+                sends &= t.pass(50) == V::Allowed;
+            }
+        check(!asked && sends, "network: the address goes away for a moment after plugging in: no question");
+    }
+    {
+        Trip t;
+        t.s.tx.askFirst = false;
+        t.answers = false;
+        t.plug(me, gate, "");
+        const bool early = t.pass(50) == V::Allowed && !t.here.net.id;
+        t.answers = true;
+        t.plug(me, gate, home);
+        const bool stays = t.pass(200000) == V::Allowed && t.here.net.id && !t.here.answered;
+        t.plug(Trip::ip(169, 254, 7, 7), 0, "");
+        const bool own = t.pass(20000) == V::Allowed && t.here.linkLocal;
+        check(early && stays && own && t.s.networks.empty(),
+              "network: without the question it sends at once, also before it knows which network it is");
+        t.plug(me, gate, home);
+        t.pass(100);
+        t.answer(false);
+        const bool refused = t.pass(50) == V::Refused;
+        t.restart();
+        t.answers = false;
+        const bool looks = t.pass(2000) == V::Recognizing;
+        t.answers = true;
+        const bool still = t.pass(50) == V::Refused;
+        t.restart();
+        t.plug(me, gate, away);
+        const bool other = t.pass(100) == V::Allowed;
+        t.restart();
+        t.answers = false;
+        t.plug(Trip::ip(10, 9, 8, 7), Trip::ip(10, 9, 8, 1), "");
+        const bool elsewhere = t.pass(50) == V::Allowed;
+        t.answers = true;
+        t.s.tx.askFirst = true;
+        check(refused && looks && still && other && elsewhere && t.pass(61000) == V::Ask,
+              "network: a no still counts without the question, and is not overrun while it looks");
+    }
+    {
+        // The PC starts before the console, which is also the router: no cable, an address of its own, the
+        // real one, and only then a router that answers.
+        Trip t;
+        t.plug(me, gate, home);
+        t.pass(100);
+        t.answer(true);
+        t.restart();
+        t.pull();
+        bool quiet = t.pass(5000) == V::NoLink;
+        t.plug(Trip::ip(169, 254, 7, 7), 0, "");
+        quiet &= t.pass(300000) != V::Allowed && t.here.linkLocal;
+        t.plug(me, gate, "");
+        quiet &= t.pass(30000) == V::Recognizing;
+        t.plug(me, gate, home);
+        check(quiet && t.pass(100) == V::Allowed && t.here.answered,
+              "network: the router comes last: sends as soon as it answers, not before");
+    }
+    {
         Settings a;
         a.ready = true;
         a.tx.base = "239.69.1.1";
         a.tx.session = 77;
+        a.tx.askFirst = false;
         for (uint64_t i = 1; i <= kMaxNetworks + 1; ++i)
             a.answer({0xF000000000000000ull + i, "10.0.0.0/24", "", i % 2 == 0, false}, i % 3 == 0);
         a.answer({0xF000000000000000ull + 5, "10.0.0.0/24", "", false, false}, true);
         const std::wstring f =
             envText(L"TEMP") + L"\\tonewire_net_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
         Settings b, c;
-        bool ok = a.save(f) && b.load(f) && b.networks.size() == kMaxNetworks &&
+        bool ok = a.save(f) && b.load(f) && !b.tx.askFirst && b.networks.size() == kMaxNetworks &&
                   b.networks[0].id == 0xF000000000000005ull && b.networks[0].send &&
                   b.networks[1].id == 0xF000000000000000ull + kMaxNetworks + 1 &&
                   b.networks[0].seen == today();
@@ -186,8 +268,196 @@ static void networks() {
         _wfopen_s(&h, f.c_str(), L"wb");
         fputs("[Send]\nAddress=239.69.7.7\nMachine=12345\n[Network1]\nId=f1\nSend=1\n", h);
         fclose(h);
-        check(c.load(f) && c.networks.empty(), "network: settings copied from another PC allow nothing here");
+        check(c.load(f) && c.networks.empty() && c.tx.askFirst,
+              "network: settings copied from another PC allow nothing here");
         DeleteFileW(f.c_str());
+    }
+}
+
+// An engine that does what it is told to, for the one who watches it. Time passes in seconds.
+struct Patient {
+    std::unique_ptr<Shared> m{new Shared()};
+    Settings s;
+    Signs signs;
+    Watcher watcher;
+    int64_t now = 9000000, began = now;
+    bool sends = true, fails = false, receives = false, lives = true;
+    std::string did;  // what the watcher wanted: seconds, part, and ! for everything
+
+    Patient() {
+        s.tx.on = true;
+        m->adapterIndex = 5;
+        m->netState = NET_OK;
+        m->txState = TX_IN_SYNC;
+        m->rx[0].channels = 2;
+        s.rx.push_back({});
+    }
+
+    Patient& pass(int seconds) {
+        for (int i = 0; i < seconds; ++i) {
+            now += 1000;
+            if (sends) m->txPackets += 1000;
+            if (fails) ++m->txErrors;
+            if (receives) m->rx[0].lastPacket = now;
+            if (lives) m->heartbeat = now;
+            Health h[kParts];
+            signs.read(*m, s, now, h);
+            const auto x = watcher.step(h, signs.sound(), now);
+            if (x.cure == Watcher::Cure::None) continue;
+            did += (did.empty() ? "" : " ") + std::to_string((now - began) / 1000) + "nsre"[(int)x.part] +
+                   (x.cure == Watcher::Cure::All ? "!" : "");
+        }
+        return *this;
+    }
+
+    std::string told() {
+        began = now;
+        std::string t;
+        std::swap(t, did);
+        return t;
+    }
+
+    bool sees(const char* what) {
+        const std::string t = told();
+        if (t != what) printf("      wanted \"%s\", got \"%s\"\n", what, t.c_str());
+        return t == what;
+    }
+
+    Watcher::Mood mood(Part p) const { return watcher.mood(p, now); }
+};
+
+static void watching() {
+    using M = Watcher::Mood;
+    {
+        Patient p;
+        p.receives = true;
+        const bool runs = p.pass(3600).sees("");
+        p.sends = false;
+        bool calm = true;
+        for (const uint32_t x : {TX_OFF, TX_NO_ADAPTER, TX_WIFI, TX_ADDRESS_TAKEN, TX_ASK, TX_REFUSED}) {
+            p.m->txState = x;
+            calm &= p.pass(1200).sees("");
+        }
+        p.receives = false;
+        for (const uint32_t x : {NET_NO_ADAPTER, NET_NO_ADDRESS, NET_PORT_BUSY}) {
+            p.m->netState = x;
+            p.m->txState = x == NET_NO_ADDRESS ? TX_RECOGNIZING : TX_NO_ADAPTER;
+            calm &= p.pass(1200).sees("");
+        }
+        p.m->netState = NET_OK;
+        p.m->txState = TX_OFF;
+        p.s.tx.on = false;
+        check(runs && calm && p.pass(1200).sees(""),
+              "watching: keeps off what runs, what is off, and where a person has to act");
+    }
+    {
+        Patient p;
+        p.pass(10);
+        p.told();
+        p.sends = false;
+        const bool first = p.pass(5).sees("") && p.pass(1).sees("1s") && p.mood(Part::Sending) == M::Again;
+        const bool then = p.pass(30).sees("30s!");  // in real life the program starts again here
+        const bool waits = p.mood(Part::Sending) == M::Again && p.pass(59).sees("") &&
+                           p.mood(Part::Sending) == M::Again && p.pass(1).sees("") &&
+                           p.mood(Part::Sending) == M::GaveUp;
+        const bool later = p.pass(60).sees("60s!") && p.pass(1800).sees("600s! 1200s! 1800s!");
+        p.sends = true;
+        const bool well = p.pass(1).sees("") && p.mood(Part::Sending) == M::Calm;
+        p.pass(61);
+        p.sends = false;
+        p.told();
+        check(first && then && waits && later && well && p.pass(10).sees("6s"),
+              "watching: no packets go out: open again, then everything, after 30 s, 2 min, 10 min");
+    }
+    {
+        Patient p;
+        p.receives = true;
+        p.pass(10);
+        p.told();
+        p.sends = false;
+        const bool part = p.pass(200).sees("6s 36s 156s");
+        p.sends = p.fails = true;
+        check(part && p.mood(Part::Sending) == M::GaveUp,
+              "watching: something else still runs: never begin with everything");
+    }
+    {
+        Patient p;
+        p.pass(70);
+        p.told();
+        p.fails = true;
+        const bool errors = p.pass(12).sees("11s");
+        p.fails = false;
+        p.pass(100);
+        p.told();
+        p.m->txState = TX_RECOGNIZING;
+        p.sends = false;
+        const bool network = p.pass(100).sees("91n") && p.mood(Part::Network) == M::Again;
+        p.m->txState = TX_CHECKING;
+        const bool listens = p.pass(12).sees("");
+        p.m->txState = TX_WAIT_CLOCK;
+        check(errors && network && listens && p.pass(18).sees("") && p.pass(3).sees("1s"),
+              "watching: each trouble has its own patience");
+    }
+    {
+        Patient p;
+        p.pass(10);
+        p.sends = false;
+        p.pass(36 + 120);
+        p.told();
+        p.pass(20);
+        p.watcher.news(p.now);
+        const bool early = p.pass(5).sees("22s");  // only this part, and it does not count
+        p.watcher.news(p.now);
+        const bool notTooOften = p.pass(6).sees("") && p.pass(1).sees("1s");
+        check(early && notTooOften && p.watcher.tries(Part::Sending) == 3,
+              "watching: news from the network: tries again soon, without counting it");
+    }
+    {
+        Patient p;
+        p.receives = true;
+        p.pass(10);
+        p.told();
+        p.lives = false;
+        const bool heart = p.pass(11).sees("11e!");
+        Patient q;  // the next program knows that it is the second try
+        q.watcher.resume(Part::Engine, 1, q.now);
+        q.lives = false;
+        q.m->heartbeat = q.now;
+        check(heart && q.pass(29).sees("") && q.pass(3).sees("1e!") && q.watcher.tries(Part::Engine) == 2,
+              "watching: the heart stands still: start again, and remember the tries");
+    }
+    {
+        Patient p;
+        p.s.tx.on = false;
+        p.m->netState = NET_JOIN_FAILED;
+        p.sends = false;
+        check(p.pass(20).sees("16r") && p.pass(27).sees("26r!"),
+              "watching: Windows does not let us join: new ports, then everything");
+    }
+    {
+        using Say = Hearing::Say;
+        Hearing h;
+        int64_t now = 0;
+        uint64_t multi = 738955, broad = 8619;
+        // One character per second: fine, trying once more, deaf.
+        auto run = [&](int seconds, int multicast, int broadcast, bool missing = true, uint32_t card = 7) {
+            std::string t;
+            for (int i = 1; i <= seconds; ++i) {
+                now += 1000;
+                if (multicast && i % multicast == 0) multi += 300;
+                if (broadcast && i % broadcast == 0) broad += 64;
+                const Say s = h.step(missing, card, multi, broad, now);
+                t += s == Say::Fine ? '.' : s == Say::TryAgain ? 'T' : 'D';
+            }
+            return t;
+        };
+        const std::string fine(60, '.');
+        const bool quiet = run(60, 0, 0) == fine && run(60, 15, 1) == fine && run(60, 0, 1, false) == fine;
+        const std::string deaf = run(60, 0, 2);
+        const bool once = deaf.find('T') == 21 && deaf.find('D') == 43 && deaf.rfind('.') == 42;
+        const bool back = run(1, 1, 2) == "." && run(19, 0, 2).find('D') == std::string::npos;
+        check(quiet && once && back && run(1, 1, 0) == "." && run(60, 0, 30) == fine,
+              "deaf adapter: only if other things arrive, and only after trying once more");
     }
 }
 
@@ -326,6 +596,7 @@ constexpr double kClean = 2e-4;
 
 int main() {
     networks();
+    watching();
     {  // does a change interrupt the sound?
         Settings a;
         a.name = L"A";

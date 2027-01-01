@@ -12,8 +12,8 @@ Build first (`build.cmd`). All tests stay inside your computer, on 127.0.0.1, an
 |---|---|---|
 | `build\unit.exe` | Rules that need no network | – |
 | `python tests\words.py` | Every text exists in both languages | Python |
-| `python tests\run.py --all` | 91 cases: receiver, sender and driver against lost, late, swapped, wrong and foreign packets, drifting clocks, crashes. About 6 minutes | NumPy |
-| `python tests\window.py` | Uses the window like a person would. About two minutes | NumPy, Pillow |
+| `python tests\run.py --all` | 96 cases: receiver, sender and driver against lost, late, swapped, wrong and foreign packets, drifting clocks, crashes, every order of starting. About 8 minutes | NumPy |
+| `python tests\window.py` | Uses the window like a person would, and stops threads to see it recover. About five minutes | NumPy, Pillow |
 | `tests\installer.ps1` | Installs, updates and removes for real. **Only on a computer you can throw away** | GitHub runs it for you |
 
 `run.py` measures in real time. Close programs that use much of the processor, or cases may fail for no reason.

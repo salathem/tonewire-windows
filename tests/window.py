@@ -13,9 +13,12 @@ in use is not disturbed. Needs Pillow and NumPy, and a screen with 100 % scaling
 import atexit
 import ctypes as c
 import os
+import re
+import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 from ctypes import wintypes as w
 
@@ -35,8 +38,8 @@ NAME, SIZE, ADAPTER, MORE, SEND, LATENCY = 105, 106, 107, 108, 109, 110
 DONE, CANCEL, HEAR, LEVEL, SETTINGS = 119, 120, 130, 131, 132
 HEAD_RECEIVING, HEAD_SENDING, DETAIL_LATENCY, DETAIL_SECOND, BAR = 140, 141, 150, 152, 1000
 SEND_HERE, NOT_HERE, NETWORKS = 160, 161, 162
-QUIT = 203
-WM_COMMAND, WM_GETTEXT, WM_SETTEXT, WM_PAGE, WM_PICK = 0x111, 0x0D, 0x0C, 0x8005, 0x8007
+SHOW, QUIT, ABOUT, RESTART, ASK = 201, 203, 204, 205, 206
+WM_COMMAND, WM_GETTEXT, WM_SETTEXT, WM_PAGE, WM_PICK, WM_TRAY = 0x111, 0x0D, 0x0C, 0x8005, 0x8007, 0x8001
 BY_HAND = 2
 
 user, gdi = c.WinDLL("user32"), c.WinDLL("gdi32")
@@ -145,6 +148,40 @@ class Window:
         with open(os.path.join(self.folder, "menu.txt"), encoding="utf-8") as file:
             return file.read().splitlines()
 
+    def tray(self):
+        """All lines of the menu of the icon next to the clock."""
+        user.PostMessageW(self.handle, WM_PICK, (1 << 64) - 1, 0)
+        user.PostMessageW(self.handle, WM_TRAY, 1, 0x205)
+        time.sleep(0.5)
+        with open(os.path.join(self.folder, "menu.txt"), encoding="utf-8") as file:
+            return file.read().splitlines()
+
+    def log(self):
+        with open(os.path.join(self.folder, "log.txt"), encoding="utf-8-sig") as file:
+            return file.read()
+
+    def owner(self):
+        number = w.DWORD()
+        user.GetWindowThreadProcessId(w.HWND(self.handle), c.byref(number))
+        return number.value
+
+    def begins_again(self, seconds):
+        """Waits until another process has the window. How long that took, None: it did not happen."""
+        before, began = self.owner(), time.time()
+        name = "TonewireTest" + self.name
+
+        def other():
+            handle, number = user.FindWindowW(name, None), w.DWORD()
+            user.GetWindowThreadProcessId(w.HWND(handle), c.byref(number))
+            return handle if handle and number.value != before else None
+
+        handle = self.wait_for(other, seconds)
+        if not handle:
+            return None
+        self.handle = handle
+        atexit.register(self.stop, self.owner())
+        return time.time() - began
+
     def details(self):
         return user.FindWindowW("TonewireTest" + self.name + "Details", None)
 
@@ -165,6 +202,11 @@ class Window:
 
         user.EnumWindows(look, 0)
         return found[0] if found else None
+
+    def answer(self, button):
+        """Presses a button of the question that opens: 1 yes, 2 no."""
+        user.PostMessageW(self.wait_for(self.dialog), 0x466, button, 0)
+        time.sleep(0.8)
 
     def bars(self):
         shown = [n for n in range(BAR, BAR + 80) if user.IsWindowVisible(user.GetDlgItem(self.handle, n))]
@@ -504,6 +546,194 @@ def networks():
     check(window.end(), "ends clean")
 
 
+class Ears(threading.Thread):
+    """Hears one stream and the announcements, as another device in the network would."""
+
+    def __init__(self, group, port, name):
+        super().__init__(daemon=True)
+        self.name_, self.at, self.goodbyes, self.quit = name.encode(), [], 0, False
+        self.sockets = []
+        for address, number in ((group, port), ("239.255.255.255", 9875)):
+            one = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            one.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            one.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+            one.bind(("127.0.0.1", number))
+            member = socket.inet_aton(address) + socket.inet_aton("127.0.0.1")
+            one.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, member)
+            one.settimeout(0.5)
+            self.sockets.append(one)
+        threading.Thread(target=self.words, daemon=True).start()
+        self.start()
+
+    def run(self):
+        while not self.quit:
+            try:
+                data = self.sockets[0].recv(4096)
+                self.at.append((time.time(), struct.unpack(">I", data[4:8])[0]))
+            except socket.timeout:
+                pass
+
+    def words(self):
+        while not self.quit:
+            try:
+                data = self.sockets[1].recv(4096)
+                self.goodbyes += self.name_ in data and bool(data[0] & 4)
+            except socket.timeout:
+                pass
+
+    def pause(self):
+        """The longest pause, and how far the time in the packets was off behind it, in ms."""
+        rows = list(self.at)
+        gaps = [(b[0] - a[0], ((b[1] - a[1]) % (1 << 32)) / 48000) for a, b in zip(rows, rows[1:])]
+        longest = max(gaps, default=(99, 0))
+        return longest[0], abs(longest[1] - longest[0]) * 1000
+
+
+def freeze(window, name):
+    """Stops one thread of the app, as if it was stuck."""
+    kernel = c.WinDLL("kernel32")
+    kernel.CreateToolhelp32Snapshot.restype = kernel.OpenThread.restype = w.HANDLE
+    kernel.GetThreadDescription.argtypes = [w.HANDLE, c.POINTER(c.c_wchar_p)]
+    for call in (kernel.SuspendThread, kernel.CloseHandle):
+        call.argtypes = [w.HANDLE]
+    kernel.Thread32First.argtypes = kernel.Thread32Next.argtypes = [w.HANDLE, c.c_void_p]
+    entry = (w.DWORD * 7)(28)
+    shot, frozen = kernel.CreateToolhelp32Snapshot(4, 0), 0
+    more = kernel.Thread32First(shot, entry)
+    while more:
+        if entry[3] == window.owner():
+            thread, text = kernel.OpenThread(0x0802, False, entry[2]), c.c_wchar_p()
+            if thread:
+                kernel.GetThreadDescription(thread, c.byref(text))
+                if text.value == name:
+                    frozen += kernel.SuspendThread(thread) == 0
+                kernel.CloseHandle(thread)
+        more = kernel.Thread32Next(shot, entry)
+    kernel.CloseHandle(shot)
+    return frozen == 1
+
+
+def menu():
+    """The menu of the icon next to the clock: about, restart, and the question in new networks."""
+    window = Window("menu", settings(2, name="MenuPC", base="239.78.240.1", ptp=8980),
+                    TONEWIRE_NETWORK=network_file("menu"))
+    lines = window.tray()
+    check(lines == ["Show window", "Ask first in new networks *", "About Tonewire", "Restart Tonewire",
+                    "Quit (then no more sound comes)"], "the menu, with the question switched on", lines)
+
+    window.press(ABOUT)
+    about = window.wait_for(window.dialog)
+    check(about, "About Tonewire opens")
+    time.sleep(0.5)
+    window.picture(about).save(os.path.join(window.folder, "about.png"))
+    window.press(ABOUT)
+    user.PostMessageW(about, 0x10, 0, 0)
+    time.sleep(0.5)
+    check(not window.dialog(), "and closes, there is only one of it")
+
+    def head():
+        return window.read(HEAD_SENDING)
+
+    check(window.wait_for(lambda: "New network" in head()), "a new network: asks", head())
+    window.press(ASK)
+    window.answer(2)
+    check("AskFirst=0" not in window.saved(), "switching the question off can be cancelled")
+    window.press(ASK)
+    asks = window.wait_for(window.dialog)
+    window.picture(asks).save(os.path.join(window.folder, "stop_asking.png"))
+    window.answer(1)
+    check("AskFirst=0" in window.saved() and window.tray()[1] == "Ask first in new networks",
+          "switched off after one question")
+    check(window.wait_for(lambda: "own clock" in head()), "then it sends at once", head())
+    check("[Network" not in window.saved(), "without noting an answer")
+    window.press(ASK)
+    check("AskFirst=1" in window.saved() and "Send=1" in window.saved() and not window.dialog(),
+          "on again, without a question: where it sends is not a new network")
+    time.sleep(1.5)
+    check("own clock" in head(), "and the sound goes on", head())
+    network_file("menu", "a0b0c0d0e0f9")
+    check(window.wait_for(lambda: "New network" in head()), "the next network: asks again", head())
+    log = window.log()
+    window.press(ABOUT)
+    check("by itself" in log and "nobody has answered yet" in log and "a0b0c0" not in log,
+          "the log names version, network and reason, but no hardware address", log)
+    check(window.end(), "ends clean, also with a window open")
+
+
+def restart():
+    """Restart Tonewire, and the watcher: a thread stands still, and it goes on by itself."""
+    ears = Ears("239.78.241.1", 5920, "RestartPC")
+    window = Window("restart", settings(2, name="RestartPC", base="239.78.241.1", ptp=8982))
+    driver = os.path.join(BUILD, "Tonewire_asio.dll")
+    start("multihost.exe", driver, "--seconds", 110, "--tones", env=window.env)
+
+    def sends():
+        return window.wait_for(lambda: "own clock" in window.read(HEAD_SENDING), 12)
+
+    sends()
+    time.sleep(3)
+    ears.at.clear()
+    window.press(RESTART)
+    asks = window.wait_for(window.dialog)
+    window.picture(asks).save(os.path.join(window.folder, "restart.png"))
+    window.answer(2)
+    check(not window.dialog() and "Somebody" not in window.log(), "Restart: can be cancelled")
+    window.press(RESTART)
+    user.PostMessageW(window.wait_for(window.dialog), 0x466, 1, 0)
+    took = window.begins_again(10)
+    check(took and sends() and user.IsWindowVisible(window.handle),
+          "starts again, the window comes back", took)
+    time.sleep(3)
+    pause, off = ears.pause()
+    check(pause < 4 and off < 50, f"the sound paused for {pause:.1f} s, its time goes on", (pause, off))
+    check(ears.goodbyes == 0, "no stream was taken back", ears.goodbyes)
+
+    ears.at.clear()
+    check(freeze(window, "Tonewire receiving"), "the heart of the engine stands still")
+    took = window.begins_again(25)
+    log = window.log()
+    check(took and "Stuck: the engine. Tonewire starts again (attempt 1)" in log,
+          f"it starts again by itself after {took or 0:.0f} s", log)
+    sends()
+    time.sleep(3)
+    pause, off = ears.pause()
+    check(pause < 4 and off < 50, f"the sound paused for {pause:.1f} s", (pause, off))
+
+    check(freeze(window, "Tonewire sending"), "sending stands still")
+    seen = window.wait_for(lambda: "Reconnecting" in window.read(HEAD_SENDING), 12)
+    check(seen, "the window says that it reconnects", window.read(HEAD_SENDING))
+    window.picture().save(os.path.join(window.folder, "reconnecting.png"))
+    took = window.begins_again(45)
+    log = window.log()
+    check(took and "Stuck: sending. Opened again (attempt 1)" in log
+          and "Stuck: sending. Tonewire starts again (attempt 2)" in log,
+          "first this part, then everything", log)
+    check(sends(), "and sends again", window.read(HEAD_SENDING))
+    check(re.search(r"starts again\. Windows 10", log), "the log says so", log)
+    subprocess.run(["taskkill", "/F", "/PID", str(window.owner())], capture_output=True)
+    took = window.begins_again(10)
+    window.press(SHOW)  # it comes back in the background
+    check(took and sends(), "after a crash: starts again, too", window.read(HEAD_SENDING))
+    ears.quit = True
+    check(window.end(), "ends clean")
+
+
+def deaf():
+    """The network adapter passes on no multicast: after one more try, the window says what helps."""
+    window = Window("deaf", settings(2, [("Console", "239.78.242.1", 6090, 2, 1)], sending=False),
+                    TONEWIRE_DEAF="1")
+    check(window.wait_for(lambda: "No packets" in window.read(HEAD_RECEIVING)), "nothing arrives: says so")
+    title = "The network adapter passes on no streams"
+    seen = window.wait_for(lambda: title in window.read(HEAD_RECEIVING), 60)
+    check(seen, "other things arrive: it is the adapter", window.read(HEAD_RECEIVING))
+    window.press(HEAD_RECEIVING)
+    window.picture(window.details()).save(os.path.join(window.folder, "deaf.png"))
+    talker("239.78.242.1", 6090, 2, seconds=5)
+    check(window.wait_for(lambda: "Sound arrives" in window.read(HEAD_RECEIVING)), "goes on by itself")
+    check("passes on no multicast at all" in window.log(), "the log says so", window.log())
+    check(window.end(), "ends clean")
+
+
 def sizes():
     area = w.RECT()
     user.SystemParametersInfoW(48, 0, c.byref(area), 0)
@@ -556,7 +786,7 @@ def pictures():
     check(all(window.end() for window in windows), "ends clean")
 
 
-CASES = [pages, questions, keys, finding, hearing, networks, sizes, languages]
+CASES = [pages, questions, keys, finding, hearing, networks, menu, restart, deaf, sizes, languages]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")

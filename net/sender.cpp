@@ -77,6 +77,11 @@ void Sender::configure(const Settings& set) {
     changed_ = true;
 }
 
+void Sender::reopen() {
+    quietly_ = true;
+    changed_ = true;
+}
+
 std::string Sender::description(int i) const {
     std::lock_guard<std::mutex> l(lock_);
     return i >= 0 && i < (int)sdp_.size() ? sdp_[(size_t)i] : std::string();
@@ -126,6 +131,7 @@ void Sender::care() {
             p = plan_;
             changed_ = false;
             sdp_.clear();
+            quietly_ = false;
         }
         s_->txForeign = 0;
         if (!p.on) {
@@ -161,18 +167,21 @@ void Sender::care() {
             int64_t n = 0;
             s_->ptpHeard = 0;
             s_->ptpLocked = 0;
+            uint64_t asked = 0;
             do {
-                const Verdict v = gate_->here().verdict;
+                const Here h = gate_->here();
+                const Verdict v = h.verdict;
                 s_->txState = v == Verdict::Ask       ? TX_ASK
                               : v == Verdict::Refused ? TX_REFUSED
                                                       : TX_RECOGNIZING;
-                if (v == Verdict::Ask || v == Verdict::Refused) {
-                    std::lock_guard<std::mutex> l(lock_);
-                    used_.clear();  // after a yes it listens first, wherever it sent before
-                }
+                if (v == Verdict::Ask || v == Verdict::Refused) asked = h.net.id;
                 meter(reader, n, p.channels);
             } while (pause(100) && !gate_->open(ip) && s_->adapterIndex == index && s_->adapterIp == ip);
             for (auto& x : s_->txPeak) x = 0;
+            if (asked && asked == gate_->here().net.id) {
+                std::lock_guard<std::mutex> l(lock_);
+                used_.clear();  // after a yes it listens first, wherever it sent before
+            }
             continue;
         }
         mac_ = a.mac;
@@ -189,7 +198,8 @@ void Sender::care() {
         own.s_addr = ip;
         inet_ntop(AF_INET, &own, t, sizeof t);
         std::string where = p.tx.base + ":" + std::to_string(p.tx.port) + "@" + utf8(mac_) + "/" + t;
-        if (const uint64_t id = gate_->here().net.id) where += "#" + std::to_string(id);
+        const Here here = gate_->here();
+        if (here.answered) where += "#" + std::to_string(here.net.id);
         where += " ";
         const bool resume = covers(place(), where, p.streams) && !occupied(p, ip);
         if (!resume) {
@@ -243,7 +253,9 @@ void Sender::care() {
             runThread_ = std::thread([=] { run(p, sockets, ip); });
             {
                 std::lock_guard<std::mutex> l(lock_);
-                if (plan_ == p) used_ = where + std::to_string(p.streams);
+                // Not with the address that Windows gives itself while the router is off: as soon as the right
+                // one is back, it goes on where it was.
+                if (plan_ == p && !here.linkLocal) used_ = where + std::to_string(p.streams);
             }
             std::mt19937 random(std::random_device{}());
             const int64_t began = msNow();
@@ -283,10 +295,11 @@ void Sender::care() {
                     (sayPtp_ || !ptp_->heard() || next ||
                      j - began > 10000)) {  // clock heard but not ready: wait a moment with the first one
                     announce(p, ip, index, false);
-                    next = j + std::uniform_int_distribution<int>(6700, 13300)(random);
+                    // Some consoles drop a stream after 40 s without an announcement: three may get lost.
+                    next = j + std::uniform_int_distribution<int>(9000, 11000)(random);
                 }
             }
-            for (int k = 0; k < 3; ++k) {
+            for (int k = 0; k < 3 && !quietly_; ++k) {
                 announce(p, ip, index, true);
                 Sleep(20);
             }
@@ -368,7 +381,7 @@ constexpr double kGroupEvery = 0.0006;  // seconds from group to group: made up 
 
 // The fast part: one packet per stream and millisecond.
 void Sender::run(Plan plan, std::vector<unsigned long long> sockets, uint32_t ip) {
-    audioPriority();
+    audioPriority(L"Tonewire sending");
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x2 /*HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
     if (!timer) timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
     const int all = plan.channels, per = txStreamChannels(all), streams = plan.streams;

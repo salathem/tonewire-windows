@@ -133,6 +133,7 @@ int main(int c, char** v) {
              "that, then exits)\n"
              "--streams n: n streams on consecutive addresses   --first-channel n   --code: every channel "
              "its own value\n"
+             "--mute at:ms: silence in the middle of the sound, with every packet there\n"
              "--l16: 16 bit   --constant: a constant value, to find clicks\n"
              "--pattern: right carries a counter, left a fixed calculation from it (for a bit-exact check)");
         return 0;
@@ -237,6 +238,8 @@ int main(int c, char** v) {
            port, pt, channels, pattern ? ", pattern" : "", silence ? ", SILENCE" : "", ppm, loss);
     fflush(stdout);
     int64_t n = 0, sent = 0, dropped = 0, errors = 0;
+    double muteAt = -1, muteMs = 0;
+    sscanf_s(opt(c, v, "--mute", "-1:0"), "%lf:%lf", &muteAt, &muteMs);
     double late = 0;
     bool inPause = false;
     const double period = 0.001 / (1 + ppm / 1e6);
@@ -316,6 +319,8 @@ int main(int c, char** v) {
             }
         };
         fill(p + 12, 0);
+        if (muteAt >= 0 && nominal >= muteAt && nominal < muteAt + muteMs / 1000)
+            std::fill(packet.begin() + 12, packet.end(), (uint8_t)0);
         if (group2) {
             second = packet;
             second[11] ^= 1;

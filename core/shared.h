@@ -31,7 +31,10 @@ inline bool validSize(int n) { return n == 2 || n == 4 || n == 8 || n == 16 || n
 // Deliberately not MMCSS ("Pro Audio"): as soon as one thread registers there, Windows throttles network
 // reception. Measured 24 Dec 2026, one minute each in turn: with MMCSS 97 of 1000 packets came more than
 // 10 ms late and all losses happened, without it none.
-inline void audioPriority() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); }
+inline void audioPriority(const wchar_t* name) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    SetThreadDescription(GetCurrentThread(), name);  // for debuggers and tests/window.py
+}
 
 inline int64_t qpcNow() {
     LARGE_INTEGER q;

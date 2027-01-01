@@ -130,6 +130,11 @@ int main(int c, char** v) {
                    h.net.range.c_str(), h.net.router ? "router" : "no router");
             fflush(stdout);
         }
+        for (int i = 0; i < kMaxRx; ++i)
+            if (const auto h = e.takeHole(i); h.count) {
+                printf("[%.1f s] #%d broke off %llu times, at most %u ms\n", now, i + 1, h.count, h.longest);
+                fflush(stdout);
+            }
         if (s->txState != tx) {
             tx = s->txState;
             printf("[%.1f s] sending: %s\n", now, txText(tx));

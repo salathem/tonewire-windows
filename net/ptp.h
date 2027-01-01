@@ -30,6 +30,8 @@ public:
     }  // there is one, maybe still settling
 
     uint64_t id() const { return id_; }  // 0: name not heard yet
+
+    bool blocked() const { return running() && blocked_; }  // another program keeps the ports for itself
 private:
     void run();
     void message(const uint8_t* p, int n, int64_t t);
@@ -38,7 +40,7 @@ private:
     const Gate* gate_ = nullptr;
     int domain_ = 0, port_ = 319;
     std::thread thread_;
-    std::atomic<bool> quit_{false}, on_{false};
+    std::atomic<bool> quit_{false}, on_{false}, blocked_{false};
     mutable std::mutex lock_;
     Clock clock_{};
     std::atomic<int64_t> lastSync_{0};

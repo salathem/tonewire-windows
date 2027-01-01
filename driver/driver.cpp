@@ -140,7 +140,7 @@ struct Driver {
     int64_t quietSince = 0;
 
     void run() {
-        audioPriority();
+        audioPriority(L"Tonewire driver");
         timeBeginPeriod(1);
         HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x2 /*HIGH_RESOLUTION*/, TIMER_ALL_ACCESS);
         if (!timer) timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);

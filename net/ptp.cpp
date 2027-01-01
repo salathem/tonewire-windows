@@ -25,6 +25,7 @@ void PtpListener::start(Shared* s, const Gate* gate, int domain, int port) {
     id_ = 0;
     hasSource_ = false;
     waitSeq_ = -1;
+    blocked_ = false;
     on_ = true;
     thread_ = std::thread([this] { run(); });
 }
@@ -44,7 +45,7 @@ bool PtpListener::clock(Clock& c) const {
 }
 
 void PtpListener::run() {
-    audioPriority();
+    audioPriority(L"Tonewire clock");
     unsigned long long s[2] = {kNoSocket, kNoSocket};
     int64_t tried = -100000;
     uint32_t index = 0, ip = 0;
@@ -66,13 +67,16 @@ void PtpListener::run() {
             index = i;
             ip = a;
             tried = j;
+            bool blocked = false;
             for (int k = 0; k < 2 && i; ++k) {
                 s[k] = openShared(ip, port_ + k, 1 << 16, nullptr);
+                blocked |= s[k] == kNoSocket;
                 if (s[k] != kNoSocket && !joinGroup(s[k], group.s_addr, index, true)) {
                     closesocket((SOCKET)s[k]);
                     s[k] = kNoSocket;
                 }
             }
+            blocked_ = blocked;
         }
         fd_set f;
         FD_ZERO(&f);

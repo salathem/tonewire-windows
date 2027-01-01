@@ -33,6 +33,7 @@ public:
     void start(Shared* s, const PtpListener* ptp, const Browser* browser, const Gate* gate);  // starts idle
     void stop();
     void configure(const Settings& set);  // any time; restarts sending only if something changed that matters
+    void reopen();  // begins again with new sockets, without taking back the announcements
     std::string description(int stream) const;  // SDP of a running stream, empty if there is none
 
     struct Counts {
@@ -74,7 +75,7 @@ private:
     std::atomic<uint64_t> stuck_{0}, leftOut_{0};
     mutable std::mutex lock_;
     Plan plan_;
-    std::atomic<bool> changed_{false};
+    std::atomic<bool> changed_{false}, quietly_{false};
     std::vector<std::string> sdp_;
     std::vector<uint32_t> version_;
     std::wstring mac_;

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.7.0
+
+The same new things as in Tonewire for macOS 0.3.3.
+
+**If this PC has to work by itself, turn off “fast startup” in the power options of Windows.** After a fast start, we once saw a USB network adapter that passed on no streams any more. Unplugging it and plugging it in again helped at once.
+
+- **About Tonewire** in the menu of the icon next to the clock: version, driver, links, license, and the log.
+- **Restart Tonewire** in the same menu. It asks first if sound is running. Receivers keep the streams meanwhile.
+- **Ask first in new networks** can be switched off there, for a PC that never moves. Then it sends at once in every network. “Not here” still counts.
+- **Opens again what is stuck.** First only that part, then everything, with longer and longer pauses. It never touches what runs.
+- **Says when the network adapter passes on no streams,** although other data arrives, and what helps.
+- **If the PC is on before the console or the router,** it goes on sending as soon as the router answers, without listening for 12 seconds again.
+- Announces its streams every 9 to 11 seconds. Before, it was 7 to 13. Some consoles drop a stream after 40 seconds without an announcement.
+- Looks for a missing stream every 3 seconds in the first minute, and then every 15, so the network has less to do.
+- Says when another program blocks the clock of the network.
+- The log names the version, the port, the network, the clock and the reasons. It also tells when a stream broke off although every packet arrived: then the cause is at the sender.
+
 ## 2.6.0
 
 - **Asks in each new network before it sends.** Until you answer, neither sound nor announcements go out, and receiving goes on. Tonewire remembers the answer. After this update it asks once, also at home.

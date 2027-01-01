@@ -9,6 +9,10 @@
 
 namespace tw {
 
+constexpr int64_t kSoon = 3000, kSeldom = 15000;  // join again so often as long as nothing comes,
+constexpr int64_t kSoonFor = 60000;               // seldom after this time
+constexpr int32_t kSilent = 839, kLoud = 26527;   // -80 and -50 dBFS of 24 bit
+
 // ---------------------------------------------------------------- Start, stop, main loop
 void Receiver::start(Shared* s, const PtpListener* ptp) {
     stop();
@@ -62,7 +66,7 @@ void Receiver::configure(const std::vector<RxConfig>& streams) {
 }
 
 void Receiver::run() {
-    audioPriority();
+    audioPriority(L"Tonewire receiving");
     while (!quit_) {
         const int64_t now = msNow();
         if (changed_) reconfigure();
@@ -212,7 +216,7 @@ bool Receiver::join(Stream& r, bool again) {
 
 void Receiver::network(int64_t now) {
     const uint32_t i = s_->adapterIndex, ip = s_->adapterIp;
-    if (i != index_ || ip != ip_) {
+    if (i != index_ || ip != ip_ || reopen_.exchange(false)) {
         closePorts();
         index_ = i;
         ip_ = ip;
@@ -267,8 +271,13 @@ void Receiver::network(int64_t now) {
             }
             const int64_t quiet = now - std::max({r.out->lastPacket.load(), r.lastWrong, r.joinedAt});
             // Join again: quickly once if a running stream breaks off, otherwise every 3 s as long as nothing
-            // comes. A switch without an "IGMP querier" forgets us after a few minutes; leaving and joining
-            // registers us again.
+            // comes, and every 15 s after a minute. A switch without an "IGMP querier" forgets us after a few
+            // minutes; leaving and joining registers us again.
+            if (now - std::max(r.out->lastPacket.load(), r.lastWrong) < 1000)
+                r.missingSince = 0;
+            else if (!r.missingSince)
+                r.missingSince = now;
+            const bool seldom = r.missingSince && now - std::max(r.missingSince, news_.load()) > kSoonFor;
             if (!r.joined) {
                 if (retry ? !join(r, false) : s_->netState == NET_JOIN_FAILED) {
                     state = NET_JOIN_FAILED;
@@ -276,7 +285,7 @@ void Receiver::network(int64_t now) {
                 }
             } else if (r.quick && quiet > 400) {
                 if (join(r, true)) r.quickAt = now;
-            } else if (quiet > 3000)
+            } else if (quiet > (seldom ? kSeldom : kSoon))
                 join(r, true);
         }
     }
@@ -438,7 +447,8 @@ void Receiver::packet(Stream& r, const uint8_t* p, int n, uint32_t from, int64_t
     auto& index = o->block[nr % kRing];
     const double reserve = early + buffer - kBlock;  // until its first sample is played
     if (reserve < 0) ++o->late;
-    if (pos > r.lastPos) {
+    const bool newer = pos > r.lastPos, follows = pos == r.lastPos + kBlock;
+    if (newer) {
         const int64_t missing = (pos - r.lastPos) / kBlock - 1;
         if (missing >= 1000)
             ++o->dropouts;
@@ -454,10 +464,11 @@ void Receiver::packet(Stream& r, const uint8_t* p, int n, uint32_t from, int64_t
         index.store(0, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
         const int channels = r.cfg.channels, w = r.width, stride = channels * w;
+        int32_t most = 0;
         for (int c = 0; c < channels; ++c) {
             const uint8_t* q = p + head + c * w;
             int32_t* z = s_->in[r.cfg.first + c][nr % kRing];
-            int32_t top = r.peak[c];
+            int32_t top = 0;
             for (int i = 0; i < kBlock; ++i, q += stride) {
                 const int32_t v = (int32_t)((uint32_t)q[0] << 24 | (uint32_t)q[1] << 16 |
                                             (w == 3 ? (uint32_t)q[2] << 8 : 0));
@@ -465,9 +476,26 @@ void Receiver::packet(Stream& r, const uint8_t* p, int n, uint32_t from, int64_t
                 const int32_t a = v < 0 ? -(v >> 8) : v >> 8;
                 if (a > top) top = a;
             }
-            r.peak[c] = top;
-            if (top > 839) r.lastLoud = now;  // louder than -80 dBFS
+            r.peak[c] = std::max(r.peak[c], top);
+            most = std::max(most, top);
         }
+        if (most > kSilent) r.lastLoud = now;
+        if (!follows) {
+            if (newer) r.silentFrom = 0;
+        } else if (most > kSilent) {
+            // Music and speech fade out. What breaks off all at once and comes back is missing at the sender.
+            const int64_t ms = r.silentFrom ? (pos - r.silentFrom) / kBlock : 0;
+            if (ms >= 10 && ms <= 5000) {
+                std::lock_guard<std::mutex> l(holeLock_);
+                Hole& h = hole_[r.index];
+                ++h.count;
+                h.at = (uint32_t)ms;
+                h.longest = std::max(h.longest, h.at);
+            }
+            r.silentFrom = 0;
+        } else if (!r.silentFrom && r.before > kLoud)
+            r.silentFrom = pos;
+        if (newer) r.before = most;
         index.store(nr, std::memory_order_release);
     }
     ++o->packets;
@@ -476,6 +504,13 @@ void Receiver::packet(Stream& r, const uint8_t* p, int n, uint32_t from, int64_t
     r.margin = std::min(r.margin, reserve);
     if (now >= r.settled) r.least = std::min(r.least, reserve);
     window(r, early, t);
+}
+
+Receiver::Hole Receiver::takeHole(int stream) {
+    std::lock_guard<std::mutex> l(holeLock_);
+    const Hole h = hole_[stream];
+    hole_[stream] = {};
+    return h;
 }
 
 void Receiver::clear(Stream& r, int64_t fromBlock) {
@@ -507,6 +542,7 @@ void Receiver::anchor(Stream& r, uint32_t ssrc, uint32_t ts, uint32_t from, int6
     r.running = true;
     r.reanchor = false;
     r.odd = 0;
+    r.silentFrom = 0;
     clear(r, r.lastPos / kBlock);  // old sound in the coming blocks would mix with the new
     r.begin = 0;
     r.n = 0;

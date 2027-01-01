@@ -12,6 +12,7 @@
 #include "receiver.h"
 #include "sap.h"
 #include "sender.h"
+#include "watcher.h"
 
 namespace tw {
 
@@ -35,8 +36,19 @@ public:
 
     Here here() const { return gate_.here(); }  // the network, and whether to send in it
 
+    Receiver::Hole takeHole(int stream) { return receiver_.takeHole(stream); }
+
+    void reopen(Part p);  // begins again with this part, the rest goes on
+
+    int64_t news() const { return news_; }  // when something last changed in the network, ms
+
+    bool deaf() const { return deaf_; }  // the adapter passes on no multicast at all, see Hearing
+
+    bool clockBlocked() const { return ptp_.blocked(); }
+
 private:
     void watch();  // looks after the network adapter
+    void hear(int64_t now);
     SharedMemory memory_;
     Gate gate_;
     Receiver receiver_;
@@ -44,7 +56,9 @@ private:
     PtpListener ptp_;
     Browser browser_;
     std::thread watch_;
-    std::atomic<bool> quit_{false}, look_{false};
+    std::atomic<bool> quit_{false}, look_{false}, deaf_{false};
+    std::atomic<int64_t> news_{0};
+    Hearing hearing_;
     std::mutex lock_;
     Settings set_;
 };

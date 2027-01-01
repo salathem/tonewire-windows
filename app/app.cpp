@@ -9,6 +9,7 @@
 #include "app.h"
 #include "../net/adapter.h"
 #include "../net/follow.h"
+#include "version.h"
 #include <iphlpapi.h>
 #include <cstdarg>
 #include <cstdio>
@@ -117,6 +118,45 @@ void App::checkAdapter() {
                         : tr(L"Plug in a network cable, and choose its port under “Change settings …”.");
 }
 
+bool App::running() const {
+    const Shared* s = shared();
+    if (!s) return false;
+    for (const auto& r : s->rx)
+        if (r.channels && r.state >= RX_SILENT) return true;
+    return sendsNow(s->txState);
+}
+
+constexpr uint32_t kAgain = 0x54570000;  // exit codes that tell the guard to start again: part, window, tries
+
+void App::restart(Part p, int tries) {
+    vanish();
+    const uint32_t code = kAgain | (uint32_t)p << 12 | (IsWindowVisible(window) ? 0x100u : 0) |
+                          (uint32_t)std::min(tries, 9);
+    TerminateProcess(GetCurrentProcess(), code);  // does not wait for anything that is stuck
+}
+
+bool App::again(Part p, Status& z) const {
+    const auto mood = watcher.mood(p, msNow());
+    if (mood == Watcher::Mood::Calm) return false;
+    if (mood == Watcher::Mood::Again)
+        z = {Light::Yellow, tr(L"Reconnecting …"),
+             tr(L"Something did not work, so Tonewire begins again. You do not have to do anything."), true};
+    else
+        z = {Light::Orange, tr(L"It does not go on by itself"),
+             tr(L"Check the network cable and the other devices in the network, and restart this PC if that "
+                L"does not help."),
+             true};
+    return true;
+}
+
+// Windows does not really switch off then, and some network adapters do not survive that well.
+static bool fastStartup() {
+    DWORD on = 0, n = sizeof on;
+    return !RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power",
+                         L"HiberbootEnabled", RRF_RT_REG_DWORD, nullptr, &on, &n) &&
+           on;
+}
+
 // A light and a sentence. The worst thing first, always with what to do.
 bool App::network(Status& z) const {
     auto stop = [&](const wchar_t* title, const std::wstring& text) {
@@ -144,6 +184,7 @@ bool App::network(Status& z) const {
                               L"then it goes on by itself."),
                            s->netError.load()));
     case NET_JOIN_FAILED:
+        if (watcher.mood(Part::Receiving, msNow()) == Watcher::Mood::Again) return again(Part::Receiving, z);
         return stop(
             tr(L"Windows does not release the network"),
             format(tr(L"Error %u. Close other programs that use the network for audio, or restart the PC."),
@@ -189,6 +230,16 @@ Status App::receiving() const {
                           L"waits for the new announcement, and then connects by itself."),
                        wrong.c_str(), bytes),
                 true};
+    if (!missing.empty() && engine->deaf())
+        return {Light::Orange, tr(L"The network adapter passes on no streams"),
+                format(tr(L"Other data arrives at “%ls”, but nothing that is sent to several devices "
+                          L"(multicast). If the console is on: unplug the network adapter for a moment and "
+                          L"plug it in again, or restart the PC."),
+                       s->adapter) +
+                    (fastStartup() ? tr(L" So that it does not come back, turn off “fast startup” in the "
+                                        L"power options of Windows.")
+                                   : L""),
+                true};
     if (!missing.empty())
         return {Light::Orange, tr(L"No packets"),
                 missing == elsewhereName ? elsewhere
@@ -217,7 +268,7 @@ Status App::sending() const {
                    L"streams. In a network with other people's devices, ask them first."),
                 true};
     Status z;
-    if (network(z)) return z;
+    if (network(z) || again(Part::Network, z) || again(Part::Sending, z)) return z;
     const Shared* s = shared();
     const uint32_t tx = s->txState;
     if (tx == TX_WIFI)
@@ -259,6 +310,11 @@ Status App::sending() const {
     if (tx == TX_IN_SYNC)
         return {Light::Green, tr(L"Sending with the clock of the network"),
                 tr(L"The network sets the clock (PTP).") + idle};
+    if (tx == TX_OWN_CLOCK && engine->clockBlocked())
+        return {Light::Green, tr(L"Sending with its own clock"),
+                tr(L"Another program blocks the clock of the network (PTP). Some consoles then do not list "
+                   L"the stream by themselves, and the latency can grow.") +
+                    idle};
     if (tx == TX_OWN_CLOCK)
         return {Light::Green, tr(L"Sending with its own clock"),
                 tr(L"No clock (PTP) can be heard in the network. Some consoles then do not list the stream "
@@ -310,12 +366,76 @@ static Counts counts(const Shared* s) {
     return c;
 }
 
+// Which port, which network, which clock. The network has a short name made from its check number, never its
+// real data.
+static void keepPlace(const Shared* s) {
+    static uint32_t index = 0, ip = 0;
+    static bool first = true, heard = false, deaf = false;
+    static std::wstring network;
+    if (const uint32_t i = s->adapterIndex, a = s->adapterIp;
+        i != index || a != ip || (first && s->netState != NET_STARTING)) {
+        first = false;
+        index = i;
+        ip = a;
+        note(i ? format(tr(L"Network port: “%ls”, address %ls"), s->adapter, address(a).c_str())
+               : std::wstring(tr(L"Network port: missing")));
+    }
+    std::wstring now;
+    if (g_app.set.tx.on && index) {
+        const Here h = g_app.here();
+        now = h.verdict == Verdict::NoLink || (ip == kLoopback && !h.net.id) ? L""
+              : !h.net.id ? std::wstring(tr(L"Network: looking which one it is"))
+                          : format(tr(L"Network: %04x (%hs, %ls), %ls"), (unsigned)(h.net.id & 0xFFFF),
+                                   h.net.range.c_str(),
+                                   h.net.router ? tr(L"with a router") : tr(L"no router"),
+                                   h.verdict == Verdict::Refused ? tr(L"do not send here")
+                                   : h.verdict == Verdict::Ask   ? tr(L"nobody has answered yet")
+                                   : h.answered                  ? tr(L"may send here")
+                                                                 : tr(L"new, sends without asking"));
+    }
+    if (now != network) {
+        network = now;
+        if (!now.empty()) note(now);
+    }
+    if (const bool h = s->ptpHeard != 0; h != heard) {
+        heard = h;
+        note(h ? tr(L"Clock of the network: heard") : tr(L"Clock of the network: gone"));
+    }
+    if (const bool d = g_app.engine->deaf(); d != deaf) {
+        deaf = d;
+        note(d ? format(tr(L"“%ls” passes on no multicast at all, other data arrives. Opening the ports "
+                           L"again has not helped."),
+                        s->adapter)
+               : std::wstring(tr(L"Multicast arrives again, or nothing is missing any more")));
+    }
+}
+
+// Every packet is there, but the sound in them broke off. Told at once, and then once a minute.
+static void keepHoles() {
+    static int64_t next[kMaxRx] = {};
+    const Shared* s = g_app.shared();
+    for (int i = 0; i < kMaxRx; ++i) {
+        if (!s->rx[i].channels || msNow() < next[i]) continue;
+        const Receiver::Hole h = g_app.engine->takeHole(i);
+        if (!h.count) continue;
+        next[i] = msNow() + 60000;
+        std::wstring n;
+        for (const auto& c : g_app.set.rx)
+            if ((uint32_t)c.first == s->rx[i].first) n = c.name;
+        note(format(tr(L"“%ls” broke off for a moment, with every packet there (%llu times since the last "
+                       L"line, at most %u ms). The cause is at the sender."),
+                    n.c_str(), h.count, h.longest));
+    }
+}
+
 static void keepLog() {
     const Shared* s = g_app.shared();
     if (!s) return;
+    keepPlace(s);
+    keepHoles();
     const int64_t j = msNow();
     static std::wstring title, clients;
-    static uint32_t source = 99, state[kMaxRx], tx = 0;
+    static uint32_t source = 99, state[kMaxRx], tx = TX_OFF;
     static uint64_t gaps = 0, jumps = 0, errors = 0;
     static Counts before;
     static int64_t minute = 0;
@@ -342,12 +462,8 @@ static void keepLog() {
     }
     if (tx != s->txState) {
         tx = s->txState;
-        if (tx == TX_IN_SYNC)
-            note(tr(L"Sending: with the clock of the network"));
-        else if (tx == TX_OWN_CLOCK)
-            note(tr(L"Sending: with its own clock, no PTP"));
-        else if (tx == TX_OFF)
-            note(tr(L"Sending: off"));
+        const Status z = g_app.sending();
+        if (z.title != title) note(tr(L"Sending: ") + z.title);
     }
     if (source != s->clockSource) {
         source = s->clockSource;
@@ -482,11 +598,37 @@ static void followNetwork() {
         // Not for a network that comes later.
         if (h.verdict != Verdict::Recognizing || !a.set.tx.on || msNow() - a.agreed > 90000) a.agreed = 0;
     }
-    if (h.net.id && h.verdict != Verdict::Ask && h.net.seen != today() && msNow() >= again) {
+    if (h.answered && h.net.seen != today() && msNow() >= again) {
         Settings k = a.set;
         k.answer(h.net, h.net.send);
         if (!a.update(k, true)) again = msNow() + 60000;
     }
+}
+
+// Is something stuck? First open only that again, later begin with everything.
+static void watch() {
+    static Signs signs;
+    static int64_t before = 0, news = 0;
+    App& a = g_app;
+    if (!a.engine) return;
+    const int64_t j = msNow();
+    Health h[kParts];
+    signs.read(*a.shared(), a.set, j, h);
+    if (const int64_t n = a.engine->news(); n != news || (before && j - before > 3000)) {
+        news = n;
+        a.watcher.news(j);  // or the PC was asleep
+    }
+    before = j;
+    const Watcher::Step s = a.watcher.step(h, signs.sound(), j);
+    if (s.cure == Watcher::Cure::None) return;
+    const wchar_t* part[] = {tr(L"recognizing the network"), tr(L"sending"), tr(L"receiving"),
+                             tr(L"the engine")};
+    const int n = a.watcher.tries(s.part);
+    note(format(s.cure == Watcher::Cure::All ? tr(L"Stuck: %ls. Tonewire starts again (attempt %d)")
+                                             : tr(L"Stuck: %ls. Opened again (attempt %d)"),
+                part[(int)s.part], n));
+    if (s.cure == Watcher::Cure::All) a.restart(s.part, n);
+    a.engine->reopen(s.part);
 }
 
 static void CALLBACK timer(HWND, UINT, UINT_PTR, DWORD) {
@@ -496,6 +638,7 @@ static void CALLBACK timer(HWND, UINT, UINT_PTR, DWORD) {
     if (++n % 5 == 0) {
         if (n % 25 == 0) g_app.checkAdapter();
         followStreams();
+        watch();
         keepLog();
         trayIcon();
         // Someone changed the file by hand: take it over instead of writing over it later. Only once it is
@@ -523,9 +666,10 @@ static void CALLBACK timer(HWND, UINT, UINT_PTR, DWORD) {
 }
 
 // The guard: starts the actual program and starts it again if it crashes.
-static int guard(const wchar_t* line) {
-    for (;;) {
+static int guard(std::wstring line) {
+    for (int quick = 0;;) {
         std::wstring c = L"\"" + g_app.exe + L"\" --work " + line;
+        const int64_t began = msNow();
         STARTUPINFOW s{sizeof s};
         PROCESS_INFORMATION p{};
         if (!CreateProcessW(nullptr, c.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &s, &p))
@@ -537,9 +681,14 @@ static int guard(const wchar_t* line) {
         CloseHandle(p.hProcess);
         CloseHandle(p.hThread);
         if (e == 0) return 0;
+        if ((e & 0xFFFF0000) == kAgain) {
+            line = L"--hidden --again=" + std::to_wstring(e & 0xFFFF);
+            continue;
+        }
         note(format(tr(L"Ended unexpectedly (0x%08X), starting again"), e));
         line = L"--hidden";
-        Sleep(1000);
+        quick = msNow() - began > 60000 ? 0 : quick + 1;
+        Sleep(quick < 4 ? 1000 : (DWORD)Watcher::pauseAfter(quick - 3));
     }
 }
 
@@ -587,15 +736,31 @@ static int run(HINSTANCE h, const wchar_t* line) {
         a.failed = tr(L"Windows does not release the shared memory. Restart the PC.");
     }
     a.checkAdapter();
+    const wchar_t* again = wcsstr(line, L"--again=");
+    const int last = again ? _wtoi(again + 8) : 0;
+    if (last & 15) a.watcher.resume((Part)(last >> 12 & 3), last & 15, msNow());
     if (!createWindow()) return 1;
     if (!a.test)
         RegisterApplicationRestart(L"--hidden", RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_REBOOT);
-    note(format(tr(L"Started. Channels: %d, streams: %zu, sending: %ls"), a.set.channels, a.set.rx.size(),
-                a.set.tx.on ? tr(L"on") : tr(L"off")));
+    OSVERSIONINFOW os{sizeof os};
+    if (const auto ask = (LONG(WINAPI*)(OSVERSIONINFOW*))(void*)GetProcAddress(
+            GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"))
+        ask(&os);
+    note(format(tr(L"Tonewire %hs (%hs) starts %ls. Windows %u.%u.%u%ls"), TONEWIRE_VERSION_TEXT,
+                TONEWIRE_BUILD, again ? tr(L"again") : hidden ? tr(L"by itself") : tr(L"by hand"),
+                os.dwMajorVersion, os.dwMinorVersion, os.dwBuildNumber,
+                fastStartup() ? tr(L", with fast startup") : L""));
+    note(format(tr(L"Channels: %d, streams: %zu, sending: %ls"), a.set.channels, a.set.rx.size(),
+                !a.set.tx.on           ? tr(L"off")
+                : a.set.tx.askFirst    ? tr(L"on, asks first in new networks")
+                                       : tr(L"on, in every network at once")));
     trayIcon(true);
     SetTimer(a.window, 1, 200, timer);
     tick();
-    if (!hidden || !a.set.ready) showWindow();
+    if (!hidden || !a.set.ready)
+        showWindow();
+    else if (last & 0x100)
+        ShowWindow(a.window, SW_SHOWNOACTIVATE);  // as it was
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
         if (dialogMessage(&m)) continue;

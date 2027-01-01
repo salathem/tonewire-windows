@@ -38,7 +38,20 @@ void Judge::forget() {
     ++round_;
 }
 
-Here Judge::step(const Facts& f, const std::vector<KnownNetwork>& known, int64_t now) {
+Here Judge::verdict(const std::vector<KnownNetwork>& known, const std::string& range, bool ask) const {
+    if (net_.id)
+        for (const auto& k : known)
+            if (k.id == net_.id && k.router == net_.router)
+                return {k.send ? Verdict::Allowed : Verdict::Refused, k, true};
+    // Without the question it sends at once. Only where a no could be meant it looks which network it is.
+    const bool maybeNo = !net_.id && std::any_of(known.begin(), known.end(), [&](const KnownNetwork& k) {
+        return !k.send && k.range == range;
+    });
+    if (!ask && !maybeNo) return {Verdict::Allowed, net_};
+    return {net_.id ? Verdict::Ask : Verdict::Recognizing, net_};
+}
+
+Here Judge::step(const Facts& f, const std::vector<KnownNetwork>& known, int64_t now, bool ask) {
     if (last_ && now - last_ >= kPermit) forget();  // the PC was asleep, and may be somewhere else now
     last_ = now;
     if (!f.link) {
@@ -72,11 +85,9 @@ Here Judge::step(const Facts& f, const std::vector<KnownNetwork>& known, int64_t
         }
         // A router that is suddenly silent changes nothing, as long as the cable stays in.
     }
-    if (!net_.id) return {Verdict::Recognizing, {}};
-    for (const auto& k : known)
-        if (k.id == net_.id && k.router == net_.router)
-            return {k.send ? Verdict::Allowed : Verdict::Refused, k};
-    return {Verdict::Ask, net_};
+    Here h = verdict(known, range, ask);
+    h.linkLocal = ntohl(f.ip) >> 16 == 0xA9FE;
+    return h;
 }
 
 // ---------------------------------------------------------------- The gate itself
@@ -139,8 +150,9 @@ static bool pretend(const std::wstring& file, Facts& f) {
     return true;
 }
 
-void Gate::step(const Adapter* a, bool on, const std::vector<KnownNetwork>& known) {
+void Gate::step(const Adapter* a, bool on, bool ask, const std::vector<KnownNetwork>& known) {
     const bool moved = changed_.exchange(false);
+    if (again_.exchange(false)) judge_.forget();
     Facts f;
     const bool inside = a && a->ip == kLoopback && !pretended_;  // never leaves this PC
     if (!on || inside || (a && a->wifi)) {  // nothing to decide, and nothing to ask the network
@@ -174,7 +186,7 @@ void Gate::step(const Adapter* a, bool on, const std::vector<KnownNetwork>& know
         f.router = f.gateway ? router_ : "";
     }
     const int64_t now = msNow();
-    const Here h = judge_.step(f, known, now);
+    const Here h = judge_.step(f, known, now, ask);
     if (h.verdict == Verdict::Allowed) {
         index_ = (uint32_t)a->index;
         allowed_ = h.net.id;
@@ -188,7 +200,7 @@ void Gate::step(const Adapter* a, bool on, const std::vector<KnownNetwork>& know
         until_ = 0;
     std::lock_guard<std::mutex> l(lock_);
     open_ = h.verdict == Verdict::Allowed;
-    settled_ = open_ || h.verdict == Verdict::Refused;
+    settled_ = h.net.id && (open_ || h.verdict == Verdict::Refused);
     here_ = h;
 }
 

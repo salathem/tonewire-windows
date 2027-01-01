@@ -9,6 +9,7 @@
 #include "app.h"
 #include "draw.h"
 #include "listen.h"
+#include "version.h"
 #include <functional>
 #include <map>
 #include <tuple>
@@ -31,6 +32,7 @@ using std::min;
 #pragma comment(lib, "gdiplus")
 #pragma comment(lib, "comctl32")
 #pragma comment(lib, "gdi32")
+#pragma comment(lib, "version")
 
 namespace tw {
 namespace {
@@ -66,7 +68,7 @@ enum {
     ID_BAR = 1000
 };
 
-enum { M_SHOW = 201, M_LOG, M_QUIT };
+enum { M_SHOW = 201, M_LOG, M_QUIT, M_ABOUT, M_RESTART, M_ASK };
 
 enum Page { MAIN, SETUP, BYHAND };
 enum class Kind { Button, Small, Accent, Drop, Switch, Head, Bar, Label, Hint, Field };
@@ -329,7 +331,7 @@ struct Line {
     bool on = true, checked = false, bar = false;
 };  // bar: a line above it
 
-int popup(HWND under, const std::vector<Line>& lines) {
+int popup(HWND under, const std::vector<Line>& lines) {  // under nullptr: at the icon next to the clock
     if (g_app.test && envText(L"TONEWIRE_MENU")
                           .empty()) {  // tests cannot use a menu: they say in advance which line they want
         const std::string f = utf8(settingsFolder() + L"menu.txt");
@@ -358,12 +360,22 @@ int popup(HWND under, const std::vector<Line>& lines) {
         AppendMenuW(m, MF_STRING | (l.on ? 0 : MF_GRAYED) | (l.checked ? MF_CHECKED : 0), (UINT_PTR)++n,
                     t.c_str());
     }
-    RECT r;
-    GetWindowRect(under, &r);
-    TPMPARAMS keep{sizeof keep, r};
-    const int c =
-        TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL,
-                         r.left, r.bottom + S(2), g_app.window, &keep);
+    int c;
+    if (under) {
+        RECT r;
+        GetWindowRect(under, &r);
+        TPMPARAMS keep{sizeof keep, r};
+        c = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL,
+                             r.left, r.bottom + S(2), g_app.window, &keep);
+    } else {
+        POINT p;
+        GetCursorPos(&p);
+        SetMenuDefaultItem(m, 0, TRUE);
+        SetForegroundWindow(g_app.window);  // otherwise the menu stays when somebody clicks elsewhere
+        c = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, g_app.window,
+                             nullptr);
+        PostMessageW(g_app.window, WM_NULL, 0, 0);
+    }
     DestroyMenu(m);
     return c - 1;
 }
@@ -909,7 +921,10 @@ void chooseNetwork(HWND under) {
         l.push_back({wide(k.range) + (k.router ? L"" : tr(L", no router")) +
                          (k.id == here ? tr(L" (here)") : L"") + L"\t" +
                          (k.send ? tr(L"send") : tr(L"do not send")) + L", " + day(k.seen)});
-    if (all.empty()) l.push_back({tr(L"No answer yet. Tonewire asks in each new network."), false});
+    if (all.empty())
+        l.push_back({g_app.set.tx.askFirst ? tr(L"No answer yet. Tonewire asks in each new network.")
+                                           : tr(L"No answer yet. Tonewire sends without asking."),
+                     false});
     const int i = popup(under, l);
     if (i < 0 || i >= (int)all.size()) return;
     const KnownNetwork& k = all[(size_t)i];
@@ -967,6 +982,28 @@ void fillSetup() {
     SetWindowTextW(item(ID_ADDRESS), wide(s.tx.base).c_str());
 }
 
+// A question of Windows with one button to go on. It may come while the window is hidden.
+bool confirm(const std::wstring& question, const std::wstring& text, const wchar_t* yes, bool careful) {
+    static bool open = false;
+    if (open) return false;  // one at a time, the menu next to the clock could bring a second one
+    const TASKDIALOG_BUTTON button[] = {{IDOK, yes}, {IDCANCEL, tr(L"Cancel")}};
+    TASKDIALOGCONFIG d{sizeof d};
+    d.hwndParent = IsWindowVisible(g_app.window) ? g_app.window : nullptr;
+    d.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    d.pszWindowTitle = L"Tonewire";
+    d.pszMainIcon = TD_WARNING_ICON;
+    d.pszMainInstruction = question.c_str();
+    d.pszContent = text.c_str();
+    d.cButtons = 2;
+    d.pButtons = button;
+    d.nDefaultButton = careful ? IDCANCEL : IDOK;
+    int chosen = IDCANCEL;
+    open = true;
+    const bool asked = SUCCEEDED(TaskDialogIndirect(&d, &chosen, nullptr, nullptr));
+    open = false;
+    return asked && chosen == IDOK;
+}
+
 // Asks only if the change really interrupts sound that is running now. false: the user would rather not
 bool askPause(const Settings& next, const std::wstring& before) {
     const Shared* sh = g_app.shared();
@@ -986,20 +1023,8 @@ bool askPause(const Settings& next, const std::wstring& before) {
                                : p == Pause::Moment
                                    ? tr(L"With this change, the sound pauses for a moment.")
                                    : tr(L"With this change, the sound pauses for about 15 seconds.");
-    const std::wstring text = before + (before.empty() || pause.empty() ? L"" : L"\n\n") + pause;
-    const TASKDIALOG_BUTTON button[] = {{IDOK, tr(L"Change")}, {IDCANCEL, tr(L"Cancel")}};
-    TASKDIALOGCONFIG d{sizeof d};
-    d.hwndParent = g_app.window;
-    d.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
-    d.pszWindowTitle = L"Tonewire";
-    d.pszMainIcon = TD_WARNING_ICON;
-    d.pszMainInstruction = before.empty() ? tr(L"The sound will pause") : tr(L"Not all streams have room");
-    d.pszContent = text.c_str();
-    d.cButtons = 2;
-    d.pButtons = button;
-    d.nDefaultButton = IDCANCEL;
-    int chosen = IDCANCEL;
-    return SUCCEEDED(TaskDialogIndirect(&d, &chosen, nullptr, nullptr)) && chosen == IDOK;
+    return confirm(before.empty() ? tr(L"The sound will pause") : tr(L"Not all streams have room"),
+                   before + (before.empty() || pause.empty() ? L"" : L"\n\n") + pause, tr(L"Change"), true);
 }
 
 void takeSetup(bool asked = false) {
@@ -1666,19 +1691,115 @@ void copyText(const std::wstring& t) {
     CloseClipboard();
 }
 
+void command(int id);
+
 void trayMenu() {
-    HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, M_SHOW, tr(L"Show window"));
-    AppendMenuW(m, MF_STRING, M_LOG, tr(L"Show log"));
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, M_QUIT, tr(L"Quit (then no more sound comes)"));
-    SetMenuDefaultItem(m, M_SHOW, FALSE);
-    POINT p;
-    GetCursorPos(&p);
-    SetForegroundWindow(g_app.window);
-    TrackPopupMenu(m, TPM_RIGHTBUTTON, p.x, p.y, 0, g_app.window, nullptr);
-    PostMessageW(g_app.window, WM_NULL, 0, 0);
-    DestroyMenu(m);
+    const int i = popup(nullptr, {{tr(L"Show window")},
+                                  {tr(L"Ask first in new networks"), true, g_app.set.tx.askFirst, true},
+                                  {tr(L"About Tonewire"), true, false, true},
+                                  {tr(L"Restart Tonewire")},
+                                  {tr(L"Quit (then no more sound comes)")}});
+    constexpr int id[] = {M_SHOW, M_ASK, M_ABOUT, M_RESTART, M_QUIT};
+    if (i >= 0) command(id[i]);
+}
+
+// Version of the driver that audio programs load, empty: there is none.
+std::wstring driverVersion() {
+    wchar_t f[MAX_PATH] = L"";
+    DWORD n = sizeof f;
+    if (g_app.test)
+        wcscpy_s(f, (g_app.folder + L"Tonewire_asio.dll").c_str());
+    else if (RegGetValueW(HKEY_LOCAL_MACHINE,
+                          L"SOFTWARE\\Classes\\CLSID\\{C5E2A0D4-93B1-4E57-8F26-7D0E61B4A9F3}\\InprocServer32",
+                          nullptr, RRF_RT_REG_SZ, nullptr, f, &n))
+        return L"";
+    std::vector<BYTE> b(GetFileVersionInfoSizeW(f, nullptr));
+    VS_FIXEDFILEINFO* v = nullptr;
+    UINT size = 0;
+    if (b.empty() || !GetFileVersionInfoW(f, 0, (DWORD)b.size(), b.data()) ||
+        !VerQueryValueW(b.data(), L"\\", (void**)&v, &size))
+        return L"";
+    return format(L"%u.%u.%u", HIWORD(v->dwFileVersionMS), LOWORD(v->dwFileVersionMS),
+                  HIWORD(v->dwFileVersionLS));
+}
+
+void showLog() {
+    ShellExecuteW(g_app.window, L"open", logFile().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+HWND g_about;
+
+HRESULT CALLBACK aboutCall(HWND w, UINT m, WPARAM, LPARAM b, LONG_PTR) {
+    if (m == TDN_CREATED) g_about = w;
+    if (m == TDN_DESTROYED) g_about = nullptr;
+    if (m == TDN_HYPERLINK_CLICKED) {
+        if (const auto* link = (const wchar_t*)b; !wcscmp(link, L"log"))
+            showLog();
+        else
+            ShellExecuteW(w, L"open", link, nullptr, nullptr, SW_SHOWNORMAL);
+    }
+    return S_OK;
+}
+
+void about() {
+    if (g_about) {
+        SetForegroundWindow(g_about);
+        return;
+    }
+    const std::wstring driver = driverVersion();
+    const std::wstring text =
+        std::wstring(tr(L"Connects the sound of this PC with the network.")) + L"\n\n" +
+        format(tr(L"Version %hs (build %hs)"), TONEWIRE_VERSION_TEXT, TONEWIRE_BUILD) + L"\n" +
+        (driver.empty() ? std::wstring(tr(L"Sound card: not there"))
+                        : format(tr(L"Sound card: version %ls"), driver.c_str())) +
+        L"\n\n<a href=\"https://tonewire.org\">tonewire.org</a>\n"
+        L"<a href=\"https://github.com/salathem/tonewire-windows\">" +
+        tr(L"Source code on GitHub") + L"</a>\n\nCopyright 2026 The Tonewire authors\n" +
+        tr(L"Apache License 2.0");
+    const std::wstring log = std::wstring(L"<a href=\"log\">") + tr(L"Show the log") + L"</a>";
+    HICON icon = nullptr;
+    LoadIconWithScaleDown(g_app.instance, MAKEINTRESOURCEW(1), S(40), S(40), &icon);
+    TASKDIALOGCONFIG d{sizeof d};
+    d.hwndParent = IsWindowVisible(g_app.window) ? g_app.window : nullptr;
+    d.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_ENABLE_HYPERLINKS | TDF_USE_HICON_MAIN |
+                TDF_POSITION_RELATIVE_TO_WINDOW;
+    d.pszWindowTitle = tr(L"About Tonewire");
+    d.hMainIcon = icon;
+    d.pszMainInstruction = L"Tonewire";
+    d.pszContent = text.c_str();
+    d.pszFooter = log.c_str();
+    const TASKDIALOG_BUTTON close{IDCANCEL, tr(L"Close")};
+    d.cButtons = 1;
+    d.pButtons = &close;
+    d.pfCallback = aboutCall;
+    TaskDialogIndirect(&d, nullptr, nullptr, nullptr);
+    if (icon) DestroyIcon(icon);
+}
+
+void askRestart() {
+    if (g_app.running() &&
+        !confirm(tr(L"Restart Tonewire?"), tr(L"The sound will pause for a few seconds."), tr(L"Restart"),
+                 false))
+        return;
+    note(tr(L"Somebody restarts Tonewire"));
+    g_app.restart();
+}
+
+// The question "Send here?" in new networks, on or off.
+void askNetworks(bool on) {
+    if (!on && !confirm(tr(L"Stop asking?"),
+                        tr(L"This PC will then send in every network at once, also in those of others. Meant "
+                           L"for PCs that never move."),
+                        tr(L"Turn off"), true))
+        return;
+    Settings s = g_app.set;
+    // Where it already sends is not a new network.
+    if (const Here h = g_app.here(); on && h.net.id && !h.answered && sendsNow(g_app.shared()->txState))
+        s.answer(h.net, true);
+    s.tx.askFirst = on;
+    if (g_app.update(s))
+        note(on ? tr(L"Asks first in new networks") : tr(L"Sends in every network at once, without asking"));
+    tick();
 }
 
 void copyDescription(int stream) {
@@ -1730,9 +1851,10 @@ void command(int id) {
     }
     switch (id) {
     case M_SHOW: showWindow(); break;
-    case M_LOG:
-        ShellExecuteW(g_app.window, L"open", logFile().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        break;
+    case M_LOG: showLog(); break;
+    case M_ABOUT: about(); break;
+    case M_RESTART: askRestart(); break;
+    case M_ASK: askNetworks(!g_app.set.tx.askFirst); break;
     case M_QUIT: DestroyWindow(g_app.window); break;
     case ID_HEAD:
     case ID_HEAD + 1: openDetail(item(id), id - ID_HEAD, -1, true); break;
@@ -2007,6 +2129,11 @@ bool createWindow() {
     look();
     showPage(g_app.set.ready ? MAIN : SETUP);
     return true;
+}
+
+void vanish() {
+    g_listener.close();
+    Shell_NotifyIconW(NIM_DELETE, &g_tray);
 }
 
 void showWindow() {

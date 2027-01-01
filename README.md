@@ -4,27 +4,29 @@ A sound card for your network cable. Audio programs on a Windows PC can use soun
 
 ![The window with eight channels: on the left what goes out, on the right what comes in](docs/8-channels-light.png)
 
-**[Download the installer](https://github.com/salathem/tonewire-windows/releases/latest)** · [tonewire.org](https://tonewire.org) · [The rules behind it](https://github.com/salathem/tonewire)
+**[Download the installer](https://github.com/salathem/tonewire-windows/releases/latest)** · [tonewire.org](https://tonewire.org) · [Tonewire for macOS](https://github.com/salathem/tonewire-macos) · [The rules behind it](https://github.com/salathem/tonewire)
 
 - **An ASIO device with 2, 4, 8, 16, 32 or 64 inputs and outputs** for every audio program that knows ASIO.
 - **Receives AES67 streams** (48 kHz, L24 or L16, 1 to 8 channels, packets of 1 ms) and finds announced ones by itself.
 - **Sends** the outputs as streams of up to 8 channels. This is off until somebody turns it on.
-- **Runs by itself.** Set it up once. It starts with Windows, connects again after a pulled cable, and follows a sender that moves or changes its channels.
+- **Runs by itself.** Set it up once. It starts with Windows, connects again after a pulled cable, follows a sender that moves or changes its channels, and opens again what is stuck.
 - **Says what is wrong**, and what to do about it. English and German, as Windows itself.
 
 ## Is it ready?
 
-**It is an early version.** It has been tested between one Mac and one PC, and version 1 of its receiver with one mixing console. Please try it yourself before you rely on it at an event.
+**It is an early version.** It has been tested between one Mac and one PC, and it has received from one mixing console. Please try it yourself before you rely on it at an event.
 
 | Measured | Result |
 |---|---|
 | Mac to PC and PC to Mac at the same time, 8 channels each way, 42 minutes, latency 20 ms | No packet lost, none late, no dropout |
+| Mixing console to a PC with Windows 10, 2 channels, about an hour | 3.8 million packets, none lost. When the console started again, the sound came back by itself |
+| The same PC after a fast start of Windows, seen once | Its USB network adapter passed on no stream at all, see [below](#good-to-know). Unplugged and plugged in again: sound after 4 seconds, 20 152 packets counted, none lost |
 | 64 channels each way inside one PC | Every channel bit-exact |
 | Cable out and in again | Sound back about 5 seconds after the port was ready |
 
 Everything that was measured, also what went wrong: [IMPLEMENTATIONS](https://github.com/salathem/tonewire/blob/main/IMPLEMENTATIONS.md).
 
-**Not tested:** Dante and RAVENNA devices, this version with a real console, more than 8 channels over a real network, Windows 10, Windows on ARM. The question in new networks was tested with pretended networks and in one real one, not yet by carrying a PC to another place. Nobody has certified it, and it does not claim to conform to AES67.
+**Not tested:** Dante and RAVENNA devices, sending to a console, more than 8 channels over a real network, Windows on ARM. The question in new networks was tested with pretended networks and in one real one, not yet by carrying a PC to another place. Nobody has certified it, and it does not claim to conform to AES67.
 
 ## Install
 
@@ -49,13 +51,13 @@ If **Smart App Control** is on (Windows 11), it blocks every program without a s
 The release shows the SHA-256 of the installer. In PowerShell:
 
 ```powershell
-Get-FileHash .\Tonewire-2.6.0-setup.exe
+Get-FileHash .\Tonewire-2.7.0-setup.exe
 ```
 
 The installer is built by GitHub from this source, not on somebody's PC, and installed, used and removed on two fresh Windows computers before it is published. With the [GitHub CLI](https://cli.github.com) you can check that it really comes from there:
 
 ```powershell
-gh attestation verify .\Tonewire-2.6.0-setup.exe --repo salathem/tonewire-windows
+gh attestation verify .\Tonewire-2.7.0-setup.exe --repo salathem/tonewire-windows
 ```
 
 ## Good to know
@@ -64,13 +66,19 @@ gh attestation verify .\Tonewire-2.6.0-setup.exe --repo salathem/tonewire-window
 
 **Sending in somebody else's network.** Ask first. In each new network, Tonewire asks you whether to send there, and nothing goes out before you say yes. It listens before it sends, never uses an address that is taken, never sends over Wi-Fi, and never becomes the clock of the network. But your streams still use the bandwidth of others.
 
+**A PC that never moves** does not need the question. Right-click the icon next to the clock and untick *Ask first in new networks*. Then Tonewire sends at once in every network, also before it knows which one it is. “Not here” still counts.
+
+**Turn off fast startup** on a PC that has to work by itself. With it, “Shut down” does not really switch Windows off, and a network adapter may not survive that: on one PC, a USB adapter once passed on everything except the streams. After three full starts, it worked each time. Tonewire notices it and says so. What helps at once: unplug the adapter and plug it in again. What helps for good: in the power options of Windows, under “Choose what the power buttons do”, untick “Turn on fast startup”.
+
+**Restart Tonewire** is in the same menu. Between two programs on one PC, the sound paused for 0.7 seconds. How long a mixing console takes has not been measured.
+
 **Another port than 5004.** The firewall rule does not cover it. Add your own, in PowerShell as administrator:
 
 ```powershell
 New-NetFirewallRule -DisplayName 'Tonewire 5006' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5006 -RemoteAddress LocalSubnet -Program 'C:\Program Files\Tonewire\Tonewire.exe'
 ```
 
-**Something does not work?** The window says why; click on the title of a field for the whole sentence. Right-click the icon next to the clock for the log. Then open an [issue](https://github.com/salathem/tonewire-windows/issues), without private addresses and names.
+**Something does not work?** The window says why; click on the title of a field for the whole sentence. The log is under *About Tonewire* in the menu of the icon next to the clock. Then open an [issue](https://github.com/salathem/tonewire-windows/issues), without private addresses and names.
 
 ## Build it yourself
 
