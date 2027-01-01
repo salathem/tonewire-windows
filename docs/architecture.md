@@ -28,6 +28,14 @@ Because there is only one time line, streams from devices without a common clock
 
 Tonewire only listens to PTP. It never sends any, not even a question, so it cannot become the clock of a network by surprise.
 
+## The sound of Windows
+
+Programs that do not know ASIO play on an output of Windows. Tonewire can send that, too (`app/windows.cpp`), if the user chooses an output. Nothing else changes: it counts as one more program at the card, and only one of them is sent at a time.
+
+- **An ordinary output** is listened to where its programs are already mixed. That output has a clock of its own, so the sound is made faster or slower by a few millionths (`core/glide.cpp`), and no sample is left out or repeated. What else that adds to the sound is 107 dB below it or less.
+- **“Tonewire” as an output of its own** (`app/usbcard.cpp`) is being tried. Tonewire pretends to be a USB sound card, and says so in the language in which USB devices are passed through a network (USB/IP), only inside this PC. The driver of [usbip-win2](https://github.com/vadimgrn/usbip-win2) plugs it in, and Windows uses its own driver for USB sound cards. This card runs on the time line, so nothing is converted and every sample arrives as it was played. Tonewire contains no part of that driver and does not install it. Before this can be released, the card needs a product number of its own; the one it has now is only for tests. We looked at how [usbip-audio](https://github.com/network-audio/usbip-audio) does it, and use none of its code.
+- **Never in circles:** one cannot listen over the output that is sent, and our own output is not in that list at all.
+
 ## In which networks it sends
 
 A laptop that sends at home must not do so by itself in the next theatre. So the user answers once in each network.
@@ -69,6 +77,8 @@ It never touches what runs, and it keeps off where a person has to act: an open 
 - **Do not register threads with MMCSS** ("Pro Audio"). As soon as one program does, Windows limits how many network packets it handles, for the whole PC (`NetworkThrottlingIndex`). In our measurement on 24 December 2026, that was the difference between lost packets and none. Tonewire uses `THREAD_PRIORITY_TIME_CRITICAL` instead. Other programs that play sound may still trigger the limit; more latency helps against what then comes late.
 - **Share the port.** Several programs can receive on port 5004 if all of them ask for it (`SO_REUSEADDR`). One that keeps the port for itself locks out the others. Then the window says so.
 - **Check the address, not only the port.** Windows delivers packets of every group that any program on the PC has joined. So every packet is checked for where it was sent to.
+
+- **Taking the sound of all programs at once has holes.** Windows has a newer way for that (process loopback). In our measurement on 1 January 2027 with Windows 11, it added 45 ms, and whenever another program began or ended, the sound of all others was gone for about 30 ms. Listening to an output (WASAPI loopback) had no hole and added 12 ms.
 
 ## Settings
 

@@ -16,7 +16,7 @@ constexpr int kPerPacket = kRate / 8000, kPacketBytes = kPerPacket * 8;
 constexpr uint32_t kMostBytes = 1 << 20, kMostPackets = 1024;
 constexpr int32_t kStall = -32, kReset = -104;  // the numbers of Linux
 constexpr uint8_t kClock = 1, kFromPc = 2, kToNetwork = 3, kEndpoint = 1;
-constexpr uint16_t kVendor = 0x1209, kProduct = 0x0001;  // for tests only, see docs/technical.md
+constexpr uint16_t kVendor = 0x1209, kProduct = 0x0001;  // pid.codes: for tests only
 
 uint16_t be16(const uint8_t* p) { return (uint16_t)(p[0] << 8 | p[1]); }
 

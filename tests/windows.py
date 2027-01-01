@@ -104,12 +104,12 @@ def player(app, *args, log="player", hz=HZ):
     return app.start(log, PLAYER, "--db", LEVEL, "--hz", hz, *to, *args)
 
 
-def sending(name, num, ms=10, to=None, state="runs"):
+def sending(name, num, ms=10, to=None, state="runs", seconds=90):
     app = Run(name, num, channels=0, send=num, latency=20)
     app.settings["size"] = 2
     app.settings["tx"].update(ms=ms, windows=to or OUTPUT[1])
     app.save()
-    console = app.receiver(90)
+    console = app.receiver(seconds)
     app.wait(console, "sound of Windows: " + state, 60)
     app.wait(console, "sending: own clock")
     return app, console
@@ -154,7 +154,7 @@ def measure(app, console, seconds, own=False):
           f"{left[0]:.2f} and {right[0]:.2f} dBFS")
     check(left[1] < 3, "nothing is missing or twice", f"largest jump of the phase {left[1]:.2f} degrees")
     if left[1] >= 3:
-        find(sound[a:b, 0], text(p))
+        find(app, sound[a:b, 0], text(p))
     check(holes == 0, "no packet is missing", holes)
     check(jumped <= own, "never too late", f"{jumped} jumps")  # own: 1 where the sound begins
     late, buffered = (came[loud[0]] - float(begin[1])) * 1000, int(begin[2]) / 48
@@ -162,8 +162,8 @@ def measure(app, console, seconds, own=False):
           f"of these {buffered:.1f} ms in the buffer of the program", flush=True)
 
 
-def find(sound, said):
-    """What went wrong, and when."""
+def find(app, sound, said):
+    """What went wrong, and when. Two seconds of it go into fault.f32."""
     n = len(sound) // 480
     parts = (sound * np.exp(-2j * np.pi * HZ * np.arange(len(sound)) / 48000))[:n * 480].reshape(-1, 480)
     steps = np.degrees(np.angle(np.sum(parts[1:], 1) * np.conj(np.sum(parts[:-1], 1))))
@@ -172,6 +172,9 @@ def find(sound, said):
     what = [f"{i / 100:.2f} s {steps[i]:+.1f}" for i in at[:10]]
     print(f"      degrees: {what}, {int(np.sum(quiet))} samples of silence; the program {said.splitlines()[-1]}",
           flush=True)
+    if len(at):
+        sound[max(0, at[0] * 480 - 24000):at[0] * 480 + 72000].astype(np.float32).tofile(
+            os.path.join(app.dir, "fault.f32"))
 
 
 def first():
@@ -213,7 +216,7 @@ def gone():
 def own(name, num, ms, seconds):
     """Programs play into "Tonewire", chosen like any other output. It is there as long as the app runs."""
     check(appears(False, 20) is not None, "not there before")
-    app, console = sending(name, num, ms, to="own")
+    app, console = sending(name, num, ms, to="own", seconds=seconds + 60)
     took = appears(True)
     check(took is not None, "Windows shows the output", output() and f"{output()[0]}, after {took:.1f} s")
     time.sleep(1)
@@ -244,7 +247,7 @@ def own_again():
 
 def hold():
     """Only offers the output, until it is killed."""
-    sending("hold", 225, to="own")
+    sending("hold", 225, to="own", seconds=900)
     time.sleep(600)
 
 
