@@ -319,6 +319,7 @@ void UsbCard::confirm(uintptr_t socket) {
         Bytes b = answer(w.number, 0, all, w.frame, (uint32_t)w.packets.size() / 16);
         b.insert(b.end(), w.packets.begin(), w.packets.end());
         if (!send(socket, b)) break;
+        late_ = std::max<double>(late_, (now_() - (double)w.end) * 1000 / kRate);
     }
     CloseHandle(timer);
 }

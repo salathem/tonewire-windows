@@ -211,6 +211,7 @@ HRESULT WindowsSound::ownSession(Shared* s) {
     const std::wstring file = driver();
     if (file.empty()) return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     for (int64_t gone = 0; !quit_;) {
+        late_ = card.late();
         if (card.plugged()) {
             state_ = Runs;
             gone = 0;

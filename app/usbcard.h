@@ -34,6 +34,7 @@ public:
     void stop();  // also pulls it out
 
     bool plugged() const { return plugged_; }
+    double late() const { return late_; }  // ms: so much too late a confirmation went out, at worst
 
 private:
     // So many packets (125 µs each) that Windows has sent ahead. They are confirmed when their time is over,
@@ -57,6 +58,7 @@ private:
     std::thread thread_;
     std::atomic<uintptr_t> listener_{~(uintptr_t)0}, client_{~(uintptr_t)0};
     std::atomic<bool> quit_{false}, plugged_{false};
+    std::atomic<double> late_{0};
     std::mutex lock_, sending_;
     std::condition_variable changed_;
     std::deque<Waiting> waiting_;

@@ -85,6 +85,12 @@ jobs:
         shell: pwsh
         run: |
           Get-PnpDevice | Where-Object { $_.InstanceId -match 'VID_1209|USBIP' } | Format-List Status, Class, FriendlyName, InstanceId, Problem
+          # By this, Tonewire knows its own output and leaves it out where one could listen over it.
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render'
+          $of = Get-ChildItem $key | ForEach-Object {
+            (Get-ItemProperty "$($_.PSPath)\Properties").'{b3f8fa53-0004-438e-9003-51a46e139bfc},2' }
+          "device of the output: $of"
+          if (-not ($of -match 'VID_1209&PID_0001')) { throw 'Tonewire would not know its own output' }
           Get-ChildItem build\runs -Recurse -Filter receiver.txt | ForEach-Object { "== $($_.FullName)"; Get-Content $_ | Select-String 'Windows|own output|sending' | Select-Object -First 30 }
       - uses: actions/upload-artifact@v7
         if: failure()

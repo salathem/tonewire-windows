@@ -72,7 +72,7 @@ gh attestation verify .\Tonewire-2.7.0-setup.exe --repo salathem/tonewire-window
 - **Every sound on that output goes out**, also the one of a new mail. Turn such sounds off, or let them play on another output.
 - As soon as a program plays into the ASIO card, only that one is sent. 2 seconds after it has become quiet, Windows comes again.
 - You cannot listen over the output that is being sent, or the sound would go around in circles. If another program plays on that output what Tonewire receives, the same happens, so avoid that.
-- The mute button and the volume of the output do not change what is sent if the sound card does that itself, as most USB cards do.
+- If the sound card has a volume control of its own, as many headsets do, its volume does not change what is sent. Otherwise it does.
 
 **A PC that never moves** does not need the question. Right-click the icon next to the clock and untick *Ask first in new networks*. Then Tonewire sends at once in every network, also before it knows which one it is. “Not here” still counts.
 
