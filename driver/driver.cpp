@@ -113,31 +113,7 @@ struct Driver {
         }
     }
 
-    // Only one program at a time is sent. The first one that really plays keeps the place until it has been
-    // quiet for 2 s.
-    bool maySend(bool loud) {
-        const uint32_t me = GetCurrentProcessId();
-        const int64_t j = msNow();
-        uint32_t p = s->txPid;
-        if (p != me) {
-            if (!loud || (p && j - s->txSeen < 2000)) return false;
-            if (!s->txPid.compare_exchange_strong(p, me)) return false;
-            quietSince = 0;
-        }
-        if (loud)
-            quietSince = 0;
-        else if (!quietSince)
-            quietSince = j;
-        if (quietSince && j - quietSince > 2000) {
-            p = me;
-            s->txPid.compare_exchange_strong(p, 0);
-            return false;
-        }
-        s->txSeen = j;
-        return true;
-    }
-
-    int64_t quietSince = 0;
+    Turn turn;
 
     void run() {
         audioPriority(L"Tonewire driver");
@@ -199,7 +175,7 @@ struct Driver {
                         if (q[i] >> 8) loud = true;
                 }
                 if (place) place->plays = loud;
-                if (maySend(loud))
+                if (turn.mine(s.get(), loud))
                     writer.write(s.get(), outPos, (int)n, [&](int ch) { return played[(size_t)ch]; });
             }
             outPos = out.empty() ? -1 : end + n + s->txBuffer;
@@ -281,8 +257,7 @@ struct Driver {
                     told = l;
                 }
         }
-        uint32_t me = GetCurrentProcessId();
-        if (!out.empty()) s->txPid.compare_exchange_strong(me, 0);
+        if (!out.empty()) Turn::give(s.get());
         if (place) {
             place->plays = 0;
             place->pid = 0;

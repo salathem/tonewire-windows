@@ -5,6 +5,7 @@
 // saving?
 #include "../net/follow.h"
 #include "../app/listen.h"
+#include "../core/glide.h"
 #include "../net/gate.h"
 #include "../net/sender.h"
 #include "../net/watcher.h"
@@ -594,9 +595,103 @@ static double kink(const std::vector<float>& x, double hz) {
 
 constexpr double kClean = 2e-4;
 
+// A sound card whose clock is off, in packets of 10 ms that come up to 1 ms late.
+struct Slide {
+    double least = 1, most = -1, fastest = 0, ppm = 0;  // the error (seconds) and how far it was corrected
+
+    Slide(Glide& glide, double off, double begin, int seconds) {
+        const std::vector<float> in(960);
+        std::vector<float> out;
+        const double rate = kRate * (1 + off * 1e-6);
+        double given = begin * kRate;
+        unsigned chance = 1;
+        glide.reset();
+        for (int p = 0; p < seconds * 100; ++p) {
+            chance = chance * 1103515245 + 12345;
+            const double late = (chance >> 16 & 1023) / 1024.0 * 0.001 - 0.0005;
+            const double error = given / kRate - p * 480 / rate - late;
+            glide.aim(error, 0.01);
+            out.clear();
+            glide.run(in.data(), 480, out);
+            given += (double)out.size() / 2;
+            fastest = std::max(fastest, std::fabs(glide.ppm()));
+            if (p < seconds * 200 / 3) continue;
+            least = std::min(least, error);
+            most = std::max(most, error);
+        }
+        ppm = glide.ppm();
+    }
+};
+
+// What is in the sound besides this one tone, compared with it (dB).
+static double besides(const std::vector<float>& x, double hz) {
+    double ss = 0, cc = 0, sc = 0, xs = 0, xc = 0, rest = 0, all = 0;
+    auto wave = [&](size_t i) { return 6.283185307179586 * hz * (double)i / kRate; };
+    for (size_t i = 0; i < x.size(); ++i) {
+        const double s = std::sin(wave(i)), c = std::cos(wave(i));
+        ss += s * s, cc += c * c, sc += s * c, xs += x[i] * s, xc += x[i] * c;
+    }
+    const double d = ss * cc - sc * sc, a = (xs * cc - xc * sc) / d, b = (xc * ss - xs * sc) / d;
+    for (size_t i = 0; i < x.size(); ++i) {
+        const double tone = a * std::sin(wave(i)) + b * std::cos(wave(i));
+        rest += (x[i] - tone) * (x[i] - tone);
+        all += tone * tone;
+    }
+    return 10 * std::log10(rest / all);
+}
+
+static void sliding() {
+    char t[200];
+    for (const double off : {0.0, 80.0, -300.0}) {
+        Glide glide(2);
+        const Slide s(glide, off, 0.005, 90);
+        sprintf_s(t, "a card whose clock is %+.0f ppm off: %+.1f ppm, at the end %.2f to %.2f ms away", off,
+                  s.ppm, s.least * 1000, s.most * 1000);
+        check(std::fabs(s.ppm - off) < 15 && s.least > -0.0015 && s.most < 0.0015 &&
+                  s.fastest < std::fabs(off) * 1.5 + 250,
+              t);
+        const Slide again(glide, off, 0.005, 6);
+        sprintf_s(t, "the next sound begins with this rate (at most %.0f ppm)", again.fastest);
+        check(again.fastest < std::fabs(off) + 250, t);
+    }
+    for (const double hz : {100.0, 997.0, 15000.0, 20000.0}) {
+        Glide glide(1);
+        for (int i = 0; i < 2000; ++i) glide.aim(i < 100 ? 0 : 0.0005, 0.01);  // and now it stays at this rate
+        std::vector<float> in(480), out;
+        for (int p = 0; p < 300; ++p) {
+            for (int i = 0; i < 480; ++i)
+                in[i] = (float)(0.5 * std::sin(6.283185307179586 * hz / kRate * (p * 480 + i)));
+            glide.run(in.data(), 480, out);
+        }
+        out.erase(out.begin(), out.begin() + 4800);
+        const double rest = besides(out, hz * (1 + glide.ppm() * 1e-6));
+        sprintf_s(t, "%.0f Hz, %.1f ppm slower: %.0f dB besides the tone, level %.4f", hz, glide.ppm(), rest, top(out));
+        check(glide.ppm() > 50 && rest < -100 && std::fabs(top(out) - 0.5) < 0.005, t);
+    }
+}
+
+// A program plays (or not) for so many ms while another one may have the place.
+static void turns() {
+    const auto s = std::make_unique<Shared>();
+    const uint32_t me = GetCurrentProcessId();
+    Turn turn;
+    check(!turn.mine(s.get(), false) && turn.mine(s.get(), true) && s->txPid == me && turn.mine(s.get(), false),
+          "sending: the first one that really plays has the place");
+    Turn::give(s.get());
+    check(s->txPid == 0, "given back at once");
+    s->txPid = me + 4;
+    s->txSeen = msNow();
+    Turn::give(s.get());
+    check(!turn.mine(s.get(), true) && s->txPid == me + 4, "never taken from another one");
+    s->txSeen = msNow() - 2001;
+    check(turn.mine(s.get(), true) && s->txPid == me, "only when that one has been gone for 2 s");
+}
+
 int main() {
     networks();
     watching();
+    sliding();
+    turns();
     {  // does a change interrupt the sound?
         Settings a;
         a.name = L"A";

@@ -60,6 +60,7 @@ public:
     bool ended() const { return !running_; }  // closed by itself, or it failed
 
     void close();
+    void refuse(const std::wstring& why);  // shown like a trouble until the next try
     std::wstring trouble();  // why nothing can be heard. Empty: nothing went wrong
 private:
     void run(Output o);

@@ -35,7 +35,7 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q installer\tonewire.iss; if ($LASTEXITCODE) { exit 1 }
           $setup = Get-Item build\Tonewire-*-setup.exe
           $sum = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
-          "$sum  $($setup.Name)" | Set-Content build\SHA256SUMS.txt -Encoding ascii
+          "$sum  $($setup.Name)`n" | Set-Content build\SHA256SUMS.txt -Encoding ascii -NoNewline  # LF: shasum -c
           "$($setup.Name), $($setup.Length) bytes, SHA-256 $sum" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v7
         with:

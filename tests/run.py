@@ -88,6 +88,8 @@ class Run:
             lines += ["[Send]", "On=1", f"Address={x['g']}", f"Port={x['p']}", f"LastUsed={last}",
                       f"PtpPort={x['ptp']}", f"CheckSeconds={x.get('check', 3)}",
                       f"AskFirst={x.get('ask', 1)}"]
+            if "windows" in x:
+                lines.append(f"Windows={x['windows']}")
             if "session" in x:
                 lines.append(f"Session={x['session']}")
             if "ms" in x:

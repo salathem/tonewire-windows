@@ -6,6 +6,7 @@
 //   the file changes tonewire_console --look                      one line about the running app
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include "../app/windows.h"
 #include "../net/engine.h"
 #include "../net/follow.h"
 #include <cstdio>
@@ -99,6 +100,9 @@ int main(int c, char** v) {
         puts("no shared memory");
         return 1;
     }
+    WindowsSound windows;
+    windows.take(set.tx.on ? set.tx.windows : L"");
+    int sound = 0;
     SetConsoleCtrlHandler(onKey, TRUE);
     const double seconds = opt("--seconds", 0), every = opt("--every", 0);
     const ULONGLONG t0 = GetTickCount64();
@@ -145,8 +149,20 @@ int main(int c, char** v) {
             printf("[%.1f s] description:\n%s", now, d.c_str());
             fflush(stdout);
         }
+        if (windows.state() != sound) {
+            sound = windows.state();
+            printf("[%.1f s] sound of Windows: %s (0x%08lx)\n", now,
+                   std::vector<const char*>{"off", "starting", "runs", "gone", "failed"}[(size_t)sound],
+                   (unsigned long)windows.why());
+            fflush(stdout);
+        }
         if (every > 0 && now >= next) {
             next += every;
+            if (!set.tx.windows.empty()) {
+                const auto q = windows.counts();
+                printf("[%.1f s] sound of Windows: %llu packets, %llu jumps, %+.1f ppm\n", now, q.packets, q.jumps,
+                       q.ppm);
+            }
             for (int i = 0; i < kMaxRx; ++i)
                 if (!i || s->rx[i].channels) line(s, i);
         }
@@ -166,6 +182,7 @@ int main(int c, char** v) {
             stamp = x;
             set.load(file);
             e.apply(set);
+            windows.take(set.tx.on ? set.tx.windows : L"");
             printf("[%.1f s] settings read again, %zu streams\n", now, set.rx.size());
             fflush(stdout);
         }

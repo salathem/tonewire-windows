@@ -32,6 +32,7 @@ struct RxConfig {
 struct TxConfig {
     bool on = false;
     bool askFirst = true;  // in a new network. false: for a PC that never moves
+    std::wstring windows, windowsName;  // id and name of the Windows output that is sent, too (app/windows.h)
     std::string base;  // first multicast address, each further block of 8 uses the next one
     std::string
         lastUsed;  // where the last run sent (Sender::place): may go on exactly there without listening first

@@ -3,14 +3,12 @@
 
 #include "listen.h"
 #include "words.h"
-#include <audioclient.h>
 #include <cmath>
 #include <cstdio>
 #include <initguid.h>
-#include <mmdeviceapi.h>
+#include "wasapi.h"
 #include <functiondiscoverykeys_devpkey.h>
 #include <share.h>
-#pragma comment(lib, "ole32")
 
 namespace tw {
 
@@ -91,29 +89,6 @@ void Tap::render(float* o, int n, int64_t now) {
     }
 }
 
-namespace {
-struct Com {
-    HRESULT h = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-
-    ~Com() {
-        if (SUCCEEDED(h)) CoUninitialize();
-    }
-};
-
-template <class T>
-struct Ptr {
-    T* p = nullptr;
-
-    ~Ptr() {
-        if (p) p->Release();
-    }
-
-    T** operator&() { return &p; }
-
-    T* operator->() const { return p; }
-};
-}  // namespace
-
 std::vector<Listener::Output> Listener::outputs() {
     Com com;
     std::vector<Output> l;
@@ -174,6 +149,12 @@ void Listener::close() {
     trouble_.clear();
 }
 
+void Listener::refuse(const std::wstring& why) {
+    close();
+    std::lock_guard<std::mutex> l(lock_);
+    trouble_ = why;
+}
+
 std::wstring Listener::trouble() {
     std::lock_guard<std::mutex> l(lock_);
     return trouble_;
@@ -188,38 +169,19 @@ void Listener::run(Output o) {
         std::lock_guard<std::mutex> l(lock_);
         trouble_ = h == AUDCLNT_E_DEVICE_IN_USE || h == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED
                        ? std::wstring(tr(L"Another program uses the output for itself."))
-                   : h == AUDCLNT_E_DEVICE_INVALIDATED || h == E_NOTFOUND
+                   : outputGone(h)
                        ? std::wstring(tr(L"The output is gone."))
                        : tr(L"The output cannot be opened") + std::wstring(code) + L".";
     };
-    Ptr<IMMDeviceEnumerator> e;
-    Ptr<IMMDevice> d;
     Ptr<IAudioClient> k;
     Ptr<IAudioRenderClient> r;
     SharedMemory memory;
     if (!memory.open()) return fail(E_OUTOFMEMORY);
-    // Always the chosen output, never another one.
-    HRESULT h = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                 __uuidof(IMMDeviceEnumerator), (void**)&e);
-    DWORD state = 0;
-    if (!h) h = e->GetDevice(o.id.c_str(), &d);
-    if (!h) h = d->GetState(&state);
-    if (!h && state != DEVICE_STATE_ACTIVE) h = AUDCLNT_E_DEVICE_INVALIDATED;
-    if (!h) h = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&k);
-    WAVEFORMATEXTENSIBLE f{};
-    f.Format = {WAVE_FORMAT_EXTENSIBLE, 2, kRate, kRate * 8, 8, 32, 22};
-    f.Samples.wValidBitsPerSample = 32;
-    f.dwChannelMask = 3;
-    f.SubFormat = {3, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}};  // float
-    if (!h)
-        h = k->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                          AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
-                              AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                          400000, 0, &f.Format, nullptr);
+    HRESULT h = openOutput(o.id, 0, 400000, k);
     UINT32 size = 0;
-    const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    Event event;
     BYTE* p = nullptr;
-    if (!h) h = k->SetEventHandle(event);
+    if (!h) h = k->SetEventHandle(event.h);
     if (!h) h = k->GetBufferSize(&size);
     if (!h) h = k->GetService(__uuidof(IAudioRenderClient), (void**)&r);
     if (!h && !(h = r->GetBuffer(size, &p))) h = r->ReleaseBuffer(size, AUDCLNT_BUFFERFLAGS_SILENT);
@@ -231,7 +193,7 @@ void Listener::run(Output o) {
     Tap tap(memory.get());
     int64_t used = msNow();
     while (!h && !(quit_ && tap.silent()) && msNow() - used < 5000) {
-        if (WaitForSingleObject(event, 1000)) {
+        if (WaitForSingleObject(event.h, 1000)) {
             h = AUDCLNT_E_DEVICE_INVALIDATED;
             break;
         }
@@ -254,7 +216,6 @@ void Listener::run(Output o) {
     }
     if (k.p) k->Stop();
     if (file) fclose(file);
-    CloseHandle(event);
     if (h) fail(h);
 }
 

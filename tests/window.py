@@ -37,7 +37,7 @@ STEP = 27 / 21  # pixels per point at 100 %, see scale() in app/ui.cpp
 NAME, SIZE, ADAPTER, MORE, SEND, LATENCY = 105, 106, 107, 108, 109, 110
 DONE, CANCEL, HEAR, LEVEL, SETTINGS = 119, 120, 130, 131, 132
 HEAD_RECEIVING, HEAD_SENDING, DETAIL_LATENCY, DETAIL_SECOND, BAR = 140, 141, 150, 152, 1000
-SEND_HERE, NOT_HERE, NETWORKS = 160, 161, 162
+SEND_HERE, NOT_HERE, NETWORKS, WINDOWS = 160, 161, 162, 163
 SHOW, QUIT, ABOUT, RESTART, ASK = 201, 203, 204, 205, 206
 WM_COMMAND, WM_GETTEXT, WM_SETTEXT, WM_PAGE, WM_PICK, WM_TRAY = 0x111, 0x0D, 0x0C, 0x8005, 0x8007, 0x8001
 BY_HAND = 2
@@ -426,6 +426,52 @@ def hearing():
     check(window.end(), "ends clean")
 
 
+def windows():
+    """The sound of Windows is sent, too, and never what is heard over the same output."""
+    file = os.path.join(BUILD, "probe", "circle.f32")
+    if os.path.exists(file):
+        os.remove(file)
+    window = Window("windows", settings(8, base="239.78.212.1"), TONEWIRE_LISTEN_FILE=file)
+    window.press(SETTINGS)
+    check(window.read(WINDOWS) == "(do not send)", "the sound of Windows is not sent unless chosen")
+    lines = window.menu(WINDOWS, 1)
+    window.press(DONE)
+    if len(lines) < 2:
+        check("Windows=" not in window.saved(), "no output: nothing to choose")
+        window.end()
+        print("SKIP  this computer has no output for sound")
+        return
+    chosen = re.search(r"Windows=(.+)\nWindowsName=(.+)", window.saved())
+    check(chosen and chosen[2] == lines[1].strip("*"), "an output can be chosen", window.saved())
+    check("Sound of Windows: “" + chosen[2] in window.log(), "and is in the log")
+
+    def heard(line):
+        window.menu(HEAR, line)
+        user.PostMessageW(window.handle, 0x201, 1, window.headphones(False, 0))
+        time.sleep(0.8)
+        user.PostMessageW(window.handle, 0x202, 0, 0)
+        time.sleep(0.4)
+        return os.path.exists(file)
+
+    time.sleep(3)
+    check(not heard(1), "listening over the same output: refused")
+    if len(lines) > 2:
+        check(heard(2), "listening over another one: works")
+    missing = "{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}"
+    text = window.saved().replace(chosen[1], missing)
+    with open(window.ini, "w", encoding="utf-16", newline="\r\n") as out:
+        out.write(text)
+    title = "The sound of Windows is missing"
+    check(window.wait_for(lambda: title in window.read(HEAD_SENDING)), "an output that is gone: the light says so",
+          window.read(HEAD_SENDING))
+    window.press(SETTINGS)
+    check(window.read(WINDOWS) == chosen[2] + " (missing)", "the settings say so, too", window.read(WINDOWS))
+    window.menu(WINDOWS, 0)
+    window.press(DONE)
+    check("Windows=" not in window.saved() and title not in window.read(HEAD_SENDING), "switched off again")
+    check(window.end(), "ends clean")
+
+
 def network_file(name, router="a0b0c0d0e0f0", ip="10.9.8.7"):
     """The app believes it is in this network (net/gate.cpp). Without a router: a cable from PC to PC."""
     path = os.path.join(BUILD, "probe", f"network_{name}.txt")
@@ -786,7 +832,7 @@ def pictures():
     check(all(window.end() for window in windows), "ends clean")
 
 
-CASES = [pages, questions, keys, finding, hearing, networks, menu, restart, deaf, sizes, languages]
+CASES = [pages, questions, keys, finding, hearing, windows, networks, menu, restart, deaf, sizes, languages]
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")

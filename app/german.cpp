@@ -233,6 +233,23 @@ static const std::unordered_map<std::wstring_view, const wchar_t*> kGerman = {
      L" kündigt unsere Sende-Adresse an. Unter «Einstellungen ändern …», «Mehr …» eine neue Adresse nehmen."},
     {L" No program uses the card yet, so silence is sent.",
      L" Noch benutzt kein Programm die Karte, darum wird Stille gesendet."},
+    {L" What plays on “%ls” goes out, too.", L" Was auf «%ls» läuft, geht mit."},
+    {L"The sound of Windows is missing", L"Der Ton von Windows fehlt"},
+    {L"The output “%ls” is not there. Plug it in, or choose another one at “Sound of Windows” under “Change "
+     L"settings …”. What plays into the card goes out.",
+     L"Der Ausgang «%ls» ist nicht da. Einstecken oder unter «Einstellungen ändern …» bei «Ton von Windows» "
+     L"einen anderen wählen. Was in die Karte spielt, geht hinaus."},
+    {L"The output “%ls” cannot be opened. Tonewire tries again every second. What plays into the card goes "
+     L"out.",
+     L"Der Ausgang «%ls» lässt sich nicht öffnen. Tonewire versucht es jede Sekunde neu. Was in die Karte "
+     L"spielt, geht hinaus."},
+    {L"Sound of Windows: “", L"Ton von Windows: «"},
+    {L"Sound of Windows: not sent", L"Ton von Windows: wird nicht gesendet"},
+    {L"Sound of Windows", L"Ton von Windows"},
+    {L"(do not send)", L"(nicht senden)"},
+    {L"Also sends what other programs play there.", L"Sendet auch, was andere Programme dort spielen."},
+    {L"This output is being sent. Choose another one.",
+     L"Dieser Ausgang wird gesendet. Einen anderen wählen."},
     {L"Sending with the clock of the network", L"Sendet im Takt des Netzes"},
     {L"The network sets the clock (PTP).", L"Das Netz gibt den Takt (PTP)."},
     {L"Sending with its own clock", L"Sendet mit eigenem Takt"},

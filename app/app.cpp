@@ -71,9 +71,12 @@ bool App::update(Settings s, bool silent) {
     }
     set = s;
     if (engine) engine->apply(set);
+    takeWindows();
     checkAdapter();
     return true;
 }
+
+void App::takeWindows() { windows.take(engine && set.tx.on ? set.tx.windows : std::wstring()); }
 
 void App::decide(const KnownNetwork& net, bool send) {
     Settings s = set;
@@ -305,8 +308,20 @@ Status App::sending() const {
         return {Light::Grey, tr(L"Off in this network"),
                 tr(L"Nothing goes out here, because the answer was “Not here”. Receiving goes on."), true,
                 Question::Refused};
+    if (const auto w = windows.state(); w == WindowsSound::Gone || w == WindowsSound::Failed)
+        return {Light::Orange, tr(L"The sound of Windows is missing"),
+                format(w == WindowsSound::Gone
+                           ? tr(L"The output “%ls” is not there. Plug it in, or choose another one at “Sound of "
+                                L"Windows” under “Change settings …”. What plays into the card goes out.")
+                           : tr(L"The output “%ls” cannot be opened. Tonewire tries again every second. What "
+                                L"plays into the card goes out."),
+                       set.tx.windowsName.c_str()),
+                true};
     const std::wstring idle =
-        programs().empty() ? tr(L" No program uses the card yet, so silence is sent.") : L"";
+        !set.tx.windows.empty()
+            ? format(tr(L" What plays on “%ls” goes out, too."), set.tx.windowsName.c_str())
+        : programs().empty() ? tr(L" No program uses the card yet, so silence is sent.")
+                             : L"";
     if (tx == TX_IN_SYNC)
         return {Light::Green, tr(L"Sending with the clock of the network"),
                 tr(L"The network sets the clock (PTP).") + idle};
@@ -651,6 +666,7 @@ static void CALLBACK timer(HWND, UINT, UINT_PTR, DWORD) {
             note(tr(L"Settings changed by hand, taken over"));
             g_app.set = s;
             if (g_app.engine) g_app.engine->apply(s);
+            g_app.takeWindows();
         }
         before = x;
         // Remember where we send: after a restart it goes on there without waiting.
@@ -735,6 +751,7 @@ static int run(HINSTANCE h, const wchar_t* line) {
         a.engine.reset();
         a.failed = tr(L"Windows does not release the shared memory. Restart the PC.");
     }
+    a.takeWindows();
     a.checkAdapter();
     const wchar_t* again = wcsstr(line, L"--again=");
     const int last = again ? _wtoi(again + 8) : 0;
@@ -754,6 +771,7 @@ static int run(HINSTANCE h, const wchar_t* line) {
                 !a.set.tx.on           ? tr(L"off")
                 : a.set.tx.askFirst    ? tr(L"on, asks first in new networks")
                                        : tr(L"on, in every network at once")));
+    if (!a.set.tx.windows.empty()) note(tr(L"Sound of Windows: “") + a.set.tx.windowsName + tr(L"”"));
     trayIcon(true);
     SetTimer(a.window, 1, 200, timer);
     tick();
@@ -767,6 +785,7 @@ static int run(HINSTANCE h, const wchar_t* line) {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+    a.windows.take(L"");
     a.engine.reset();
     note(tr(L"Ended"));
     return 0;

@@ -358,4 +358,38 @@ private:
     std::vector<int32_t> tone_;
 };
 
+// Only one program at a time is sent. The first one that really plays keeps the place until it has been quiet
+// for 2 s.
+class Turn {
+public:
+    bool mine(Shared* s, bool loud) {
+        const uint32_t me = GetCurrentProcessId();
+        const int64_t j = msNow();
+        uint32_t p = s->txPid;
+        if (p != me) {
+            if (!loud || (p && j - s->txSeen < 2000)) return false;
+            if (!s->txPid.compare_exchange_strong(p, me)) return false;
+            quietSince_ = 0;
+        }
+        if (loud)
+            quietSince_ = 0;
+        else if (!quietSince_)
+            quietSince_ = j;
+        if (quietSince_ && j - quietSince_ > 2000) {
+            give(s);
+            return false;
+        }
+        s->txSeen = j;
+        return true;
+    }
+
+    static void give(Shared* s) {  // lets the next one have the place at once
+        uint32_t me = GetCurrentProcessId();
+        s->txPid.compare_exchange_strong(me, 0);
+    }
+
+private:
+    int64_t quietSince_ = 0;
+};
+
 }  // namespace tw

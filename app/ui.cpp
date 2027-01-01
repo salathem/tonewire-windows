@@ -64,6 +64,7 @@ enum {
     ID_HERE = 160,
     ID_NOT_HERE,
     ID_NETWORKS,
+    ID_WINDOWS,
     ID_LABEL = 200,
     ID_BAR = 1000
 };
@@ -118,6 +119,7 @@ struct Seen {
 
 Sender::Counts g_seenTx{};  // what somebody has already looked at
 bool g_played = false;      // a program has played into the card since Tonewire started
+std::vector<Listener::Output> g_windows;  // what can be chosen at "Sound of Windows"
 Question g_question = Question::None;  // what the buttons in the field for sending are about
 uint64_t g_asked = 0;                  // and the network they mean
 bool g_txShown = false;                // how the switch for sending stood when the settings were opened
@@ -184,7 +186,7 @@ Spot spot(const Geo& g, int side, int c) {
 }
 
 double setupHeight() {
-    return g_page == BYHAND ? 210 : g_more ? 432 : 262;
+    return g_page == BYHAND ? 210 : g_more ? 486 : 316;
 }  // of the field on the pages for settings
 
 void pageSize(double& w, double& h) {
@@ -550,6 +552,9 @@ void quiet() {
 }
 
 void listen(Ear e) {
+    // What is heard there would go out again, and around in circles until it whistles.
+    if (g_app.set.tx.on && g_app.set.listen.output == g_app.set.tx.windows)
+        return g_listener.refuse(tr(L"This output is being sent. Choose another one."));
     g_listener.press({g_app.set.listen.output, g_app.set.listen.outputName}, e.side, e.channel,
                      g_app.set.listen.db);
 }
@@ -977,6 +982,20 @@ void fillSetup() {
     fillDrop(ID_ADAPTER, t, std::max(0, at));
     g_txShown = Button_GetCheck(item(ID_TXON)) == BST_CHECKED;
     fillNetworks();
+    t = {tr(L"(do not send)")};
+    at = 0;
+    g_windows = {{}};
+    for (const auto& o : Listener::outputs()) {
+        t.push_back(o.name);
+        g_windows.push_back(o);
+        if (o.id == s.tx.windows) at = (int)t.size() - 1;
+    }
+    if (!s.tx.windows.empty() && !at) {
+        t.push_back(s.tx.windowsName + tr(L" (missing)"));
+        g_windows.push_back({s.tx.windows, s.tx.windowsName});
+        at = (int)t.size() - 1;
+    }
+    fillDrop(ID_WINDOWS, t, at);
     SetWindowTextW(item(ID_BUFFER), std::to_wstring(s.bufferMs).c_str());
     SetWindowTextW(item(ID_TXMS), std::to_wstring(s.tx.bufferMs).c_str());
     SetWindowTextW(item(ID_ADDRESS), wide(s.tx.base).c_str());
@@ -1043,6 +1062,10 @@ void takeSetup(bool asked = false) {
     // In a network where the answer was no, the switch is off. Leaving it there changes nothing elsewhere.
     const bool on = Button_GetCheck(item(ID_TXON)) == BST_CHECKED, turned = on != g_txShown;
     if (turned) s.tx.on = on;
+    if (const int a = g_drop[ID_WINDOWS].at; a >= 0 && a < (int)g_windows.size()) {
+        s.tx.windows = g_windows[(size_t)a].id;
+        s.tx.windowsName = g_windows[(size_t)a].name;
+    }
     s.bufferMs = _wtoi(textOf(ID_BUFFER).c_str());
     s.tx.bufferMs = _wtoi(textOf(ID_TXMS).c_str());
     s.tx.base = utf8(textOf(ID_ADDRESS));
@@ -1081,7 +1104,7 @@ void takeSetup(bool asked = false) {
         return;
     }
     const bool resized = s.channels != g_app.set.channels, sends = s.tx.on != g_app.set.tx.on,
-               moved = s.adapter != g_app.set.adapter;
+               moved = s.adapter != g_app.set.adapter, other = s.tx.windows != g_app.set.tx.windows;
     s.ready = true;
     if (!g_app.update(s)) return;
     if (on && (turned || moved)) g_app.agree(turned);
@@ -1089,6 +1112,11 @@ void takeSetup(bool asked = false) {
     note(format(tr(L"Settings: %d channels, latency of receiving %d ms, sending %d ms, port %ls, sending "
                    L"address %hs"),
                 s.channels, s.bufferMs, s.tx.bufferMs, s.adapter.c_str(), s.tx.base.c_str()));
+    if (other) {
+        g_listener.close();
+        note(s.tx.windows.empty() ? tr(L"Sound of Windows: not sent")
+                                  : tr(L"Sound of Windows: “") + s.tx.windowsName + tr(L"”"));
+    }
     showPage(MAIN);
     if (resized && !first && !g_app.programs().empty())
         say(tr(L"The card has another size now. Please restart your audio program, so that it sees all "
@@ -1343,8 +1371,11 @@ void build() {
     hint(tr(L"The cable to the console."), x, 173, b);
     row(tr(L"Sending"), 200);
     add(Kind::Switch, tr(L"Send the outputs into the network"), ID_TXON, SETUP, false, x, 200, b, 26);
-    add(Kind::Button, tr(L"More …"), ID_MORE, SETUP, false, l, 264, 92, 28);
+    add(Kind::Button, tr(L"More …"), ID_MORE, SETUP, false, l, 318, 92, 28);
     hint(tr(L"Off: Tonewire only receives."), x, 227, b);
+    row(tr(L"Sound of Windows"), 254);
+    add(Kind::Drop, L"", ID_WINDOWS, SETUP, false, x, 254, b, 26);
+    hint(tr(L"Also sends what other programs play there."), x, 281, b);
     auto ms = [&](const wchar_t* name, int id, double y, const std::wstring& t) {
         row(name, y, true);
         add(Kind::Field, L"", id, SETUP, true, x, y, 52, 26, ES_NUMBER | ES_RIGHT);
@@ -1352,15 +1383,15 @@ void build() {
         add(Kind::Label, L"ms", 0, SETUP, true, x + 58, y, 20, 26);
         add(Kind::Hint, t.c_str(), 0, SETUP, true, x + 84, y, b - 84, 26);
     };
-    ms(tr(L"Latency receiving"), ID_BUFFER, 306,
+    ms(tr(L"Latency receiving"), ID_BUFFER, 360,
        format(tr(L"%d to %d, for all without their own"), kMinRxMs, kMaxRxMs));
-    ms(tr(L"Latency sending"), ID_TXMS, 342, format(tr(L"%d to %d"), kMinTxMs, kMaxTxMs));
-    row(tr(L"Sending address"), 378, true);
-    add(Kind::Field, L"", ID_ADDRESS, SETUP, true, x, 378, 150, 26);
-    add(Kind::Button, tr(L"New address"), ID_DICE, SETUP, true, x + 158, 377, 102, 28);
-    hint(tr(L"One stream for 8 channels, each with the next address."), x, 409, b, true);
-    row(tr(L"Known networks"), 436, true);
-    add(Kind::Drop, L"", ID_NETWORKS, SETUP, true, x, 436, 150, 26);
+    ms(tr(L"Latency sending"), ID_TXMS, 396, format(tr(L"%d to %d"), kMinTxMs, kMaxTxMs));
+    row(tr(L"Sending address"), 432, true);
+    add(Kind::Field, L"", ID_ADDRESS, SETUP, true, x, 432, 150, 26);
+    add(Kind::Button, tr(L"New address"), ID_DICE, SETUP, true, x + 158, 431, 102, 28);
+    hint(tr(L"One stream for 8 channels, each with the next address."), x, 463, b, true);
+    row(tr(L"Known networks"), 490, true);
+    add(Kind::Drop, L"", ID_NETWORKS, SETUP, true, x, 490, 150, 26);
     // By hand
     row(tr(L"Address"), 60, false, BYHAND);
     add(Kind::Field, L"", ID_H_GROUP, BYHAND, false, x, 60, 180, 26);
@@ -1414,7 +1445,7 @@ void drawHead(Canvas& c, int side, bool hot) {
         two = {count(tr(L"Stuck"), q.stuck, q.stuck > g_seenTx.stuck, L""),
                {L" \u00B7 ", k.quiet},
                count(tr(L"left out"), q.leftOut, q.leftOut > g_seenTx.leftOut, L"")};
-        if (!g_played) two = {{tr(L"Choose “Tonewire” as output"), k.quiet}};
+        if (!g_played && g_app.set.tx.windows.empty()) two = {{tr(L"Choose “Tonewire” as output"), k.quiet}};
     } else {
         int from = 1000, to = 0, least = kNoReserve;
         uint64_t late = 0, lost = 0;

@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include "../net/engine.h"
+#include "windows.h"
 #include "words.h"
 
 namespace tw {
@@ -33,6 +34,8 @@ struct App {
     bool test = false;
     Settings set;
     std::unique_ptr<Engine> engine;
+    WindowsSound windows;       // what other programs play on a Windows output, if the user wants it sent
+    void takeWindows();         // starts or ends that, as the settings say
     std::wstring failed;        // failed: why the engine does not run
     std::wstring wrongAdapter;  // the chosen adapter has no cable: what to do
     void checkAdapter();
