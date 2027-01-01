@@ -7,6 +7,8 @@ The test tone is played at -90 dBFS, far below what can be heard. Nothing else s
 
     python tests/windows.py [case ...]     OUT is the build folder (build), LEVEL the level of the tone,
                                            TO part of the name of the output
+    python tests/windows.py own ...        The output "Tonewire" itself: own, own_short, own_long, own_again.
+                                           Only with usbip-win2, see .github/workflows/windows-output.yml
 """
 import os
 import re
@@ -84,7 +86,17 @@ def output():
         name, number = name.split("\t")
         if way == "usual" if "TO" not in os.environ else way == "output" and os.environ["TO"] in name:
             return name, number
-    sys.exit("There is no such sound output.")
+    return None
+
+
+def appears(there, seconds=40):
+    """Waits until the output is there, or gone. How long that took, None: it did not happen."""
+    begin = time.time()
+    while time.time() - begin < seconds:
+        if bool(output()) == there:
+            return time.time() - begin
+        time.sleep(0.25)
+    return None
 
 
 def player(app, *args, log="player", hz=HZ):
@@ -92,24 +104,29 @@ def player(app, *args, log="player", hz=HZ):
     return app.start(log, PLAYER, "--db", LEVEL, "--hz", hz, *to, *args)
 
 
-def sending(name, num, ms=10, to=None):
+def sending(name, num, ms=10, to=None, state="runs"):
     app = Run(name, num, channels=0, send=num, latency=20)
     app.settings["size"] = 2
     app.settings["tx"].update(ms=ms, windows=to or OUTPUT[1])
     app.save()
     console = app.receiver(90)
-    app.wait(console, "sound of Windows: " + ("gone" if to else "runs"))
+    app.wait(console, "sound of Windows: " + state, 60)
     app.wait(console, "sending: own clock")
     return app, console
 
 
 def jumps(console):
-    return int(re.findall(r"(\d+) jumps", text(console))[-1])
+    found = re.findall(r"(\d+) jumps", text(console))
+    return int(found[-1]) if found else 0
 
 
 def plays(ms, num, seconds=14):
+    measure(*sending(f"windows_{ms}", num, ms), seconds)
+
+
+def measure(app, console, seconds, own=False):
     """One program plays all the time, a second one begins and ends again and again."""
-    app, console = sending(f"windows_{ms}", num, ms)
+    before = jumps(console)
     ears = Listener(app)
     p = player(app, "--wait", 1, "--seconds", seconds)
     app.wait(p, "begins")
@@ -118,8 +135,11 @@ def plays(ms, num, seconds=14):
         q = player(app, "--seconds", 0.6, log="second", hz=3000)
         q.wait(20)
     time.sleep(0.5)
-    app.finish()
     sound, came, holes = ears.sound()
+    time.sleep(1.1)
+    jumped = jumps(console) - before
+    if not own:
+        app.finish()
     begin = re.search(r"begins ([\d.]+) padding (\d+)", text(p))
     loud = np.nonzero(np.abs(sound[:, 0]) > 10 ** (LEVEL / 20) / 2)[0]
     check(len(loud) and begin, "the sound arrives")
@@ -131,7 +151,7 @@ def plays(ms, num, seconds=14):
           f"{left[0]:.2f} and {right[0]:.2f} dBFS")
     check(left[1] < 3, "nothing is missing or twice", f"largest jump of the phase {left[1]:.2f} degrees")
     check(holes == 0, "no packet is missing", holes)
-    check(jumps(console) == 0, "never too late", f"{jumps(console)} jumps")
+    check(jumped <= own, "never too late", f"{jumped} jumps")  # own: 1 where the sound begins
     late, buffered = (came[loud[0]] - float(begin[1])) * 1000, int(begin[2]) / 48
     print(f"      pitch {left[2]:+.1f} ppm; from the program to the network {late:.1f} ms, "
           f"of these {buffered:.1f} ms in the buffer of the program", flush=True)
@@ -161,7 +181,8 @@ def first():
 
 def gone():
     """The output is not there. Chosen again, it goes on at once."""
-    app, console = sending("windows_gone", 205, to="{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}")
+    missing = "{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}"
+    app, console = sending("windows_gone", 205, to=missing, state="gone")
     app.settings["tx"]["windows"] = OUTPUT[1]
     app.save()
     app.wait(console, "sound of Windows: runs", 10)
@@ -172,14 +193,59 @@ def gone():
     check(True, "gone, there again, switched off")
 
 
+def own(name, num, ms, seconds):
+    """Programs play into "Tonewire", chosen like any other output. It is there as long as the app runs."""
+    check(appears(False, 20) is not None, "not there before")
+    app, console = sending(name, num, ms, to="own")
+    took = appears(True)
+    check(took is not None, "Windows shows the output", output() and f"{output()[0]}, after {took:.1f} s")
+    time.sleep(1)
+    measure(app, console, seconds, own=True)
+    app.finish()
+    check(appears(False, 20) is not None, "gone when the app ends")
+
+
+def own_again():
+    """Off and on in the settings, and a program that is playing meanwhile."""
+    app, console = sending("own_again", 224, to="own")
+    check(appears(True) is not None, "there")
+    time.sleep(1)
+    player(app, "--seconds", 30)
+    time.sleep(2)
+    app.settings["tx"]["windows"] = ""
+    app.save()
+    check(appears(False) is not None, "switched off while a program plays: gone")
+    app.settings["tx"]["windows"] = "own"
+    app.save()
+    check(appears(True) is not None, "switched on: there again")
+    time.sleep(1)
+    measure(app, console, 8, own=True)
+    for p in app.processes:
+        p.kill()
+    check(appears(False, 20) is not None, "the app is killed: gone")
+
+
+def hold():
+    """Only offers the output, until it is killed."""
+    sending("hold", 225, to="own")
+    time.sleep(600)
+
+
 PLAYER = os.path.join(run.BUILD, "player.exe")
 CASES = dict(short=lambda: plays(3, 201), usual=lambda: plays(10, 202), first=first, gone=gone)
+OWN = dict(own=lambda: own("own", 221, 10, 14), own_short=lambda: own("own_short", 222, 3, 14),
+           own_long=lambda: own("own_long", 223, 5, 300), own_again=own_again, hold=hold)
 
 if __name__ == "__main__":
-    OUTPUT = output()
-    print("sound output:", OUTPUT[0], flush=True)
-    for name in sys.argv[1:] or CASES:
+    names = sys.argv[1:] or list(CASES)
+    if names[0] in OWN:
+        os.environ["TO"] = "(Tonewire)"
+    elif OUTPUT := output():
+        print("sound output:", OUTPUT[0], flush=True)
+    else:
+        sys.exit("There is no such sound output.")
+    for name in names:
         print(name, flush=True)
-        CASES[name]()
+        (CASES | OWN)[name]()
     print(f"{results.count(True)} passed, {results.count(False)} failed")
     sys.exit(0 if results and all(results) else 1)
