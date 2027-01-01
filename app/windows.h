@@ -2,8 +2,9 @@
 // Copyright 2026 The Tonewire authors
 
 // Sends what other programs play in Windows, either on an ordinary output, where it still comes out, too, or
-// on an output "Tonewire" of its own (usbcard.h), which needs a driver of somebody else. Left and right go to
-// outputs 1 and 2 of the card. A program that plays into the card itself goes first.
+// on an output "Tonewire" of its own (usbcard.h), which needs a driver of somebody else and is only there in
+// tests so far. Left and right go to outputs 1 and 2 of the card. A program that plays into the card itself
+// goes first.
 #pragma once
 #include <atomic>
 #include <string>
@@ -39,7 +40,7 @@ public:
         double late;              // ms: so much too late it asked for more, at worst
     };
 
-    static std::wstring driver();  // the program that plugs the own output in, empty: not installed
+    static std::wstring driver();  // the program that plugs the own output in, empty: there is none
 
     int port() const { return port_; }  // where the own output listens, for tests
 

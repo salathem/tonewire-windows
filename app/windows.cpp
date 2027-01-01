@@ -150,9 +150,9 @@ HRESULT WindowsSound::session(Shared* s) {
 
 std::wstring WindowsSound::driver() {
     wchar_t b[MAX_PATH];
-    const bool test = GetEnvironmentVariableW(L"TONEWIRE_NAME", b, MAX_PATH) > 0;
-    if (const DWORD n = GetEnvironmentVariableW(L"TONEWIRE_USBIP", b, MAX_PATH); test && n && n < MAX_PATH)
-        return b;
+    // The card has no product number of its own yet, so this output only exists in tests.
+    if (!GetEnvironmentVariableW(L"TONEWIRE_NAME", b, MAX_PATH)) return L"";
+    if (const DWORD n = GetEnvironmentVariableW(L"TONEWIRE_USBIP", b, MAX_PATH); n && n < MAX_PATH) return b;
     const DWORD n = GetEnvironmentVariableW(L"ProgramFiles", b, MAX_PATH);
     if (!n || n >= MAX_PATH) return L"";
     const std::wstring file = std::wstring(b) + L"\\USBip\\usbip.exe";
@@ -179,6 +179,8 @@ static HRESULT plugIn(const std::wstring& driver, int port, const std::atomic<bo
 }
 
 HRESULT WindowsSound::ownSession(Shared* s) {
+    const std::wstring file = driver();
+    if (file.empty()) return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     // Without a time line (right after the start) the card runs by the clock of this PC.
     auto now = [s] {
         Clock c;
@@ -208,8 +210,6 @@ HRESULT WindowsSound::ownSession(Shared* s) {
     const int port = card.start();
     if (!port) return HRESULT_FROM_WIN32(WSAGetLastError());
     port_ = port;
-    const std::wstring file = driver();
-    if (file.empty()) return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     for (int64_t gone = 0; !quit_;) {
         late_ = card.late();
         if (card.plugged()) {

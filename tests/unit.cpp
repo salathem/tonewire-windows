@@ -5,6 +5,7 @@
 // saving?
 #include "../net/follow.h"
 #include "../app/listen.h"
+#include "../app/windows.h"
 #include "../core/glide.h"
 #include "../net/gate.h"
 #include "../net/sender.h"
@@ -689,11 +690,35 @@ static void turns() {
     check(turn.mine(s.get(), true) && s->txPid == me, "only when that one has been gone for 2 s");
 }
 
+// The output "Tonewire" must not be offered outside of tests, even if its driver is installed.
+static void ownOutput() {
+    wchar_t d[MAX_PATH];
+    GetTempPathW(MAX_PATH, d);
+    const std::wstring top = std::wstring(d) + L"tonewire_unit_" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring folder = top + L"\\USBip", file = folder + L"\\usbip.exe";
+    CreateDirectoryW(top.c_str(), nullptr);
+    CreateDirectoryW(folder.c_str(), nullptr);
+    FILE* f = nullptr;
+    _wfopen_s(&f, file.c_str(), L"wb");
+    if (f) fclose(f);
+    SetEnvironmentVariableW(L"ProgramFiles", top.c_str());
+    SetEnvironmentVariableW(L"TONEWIRE_USBIP", nullptr);
+    SetEnvironmentVariableW(L"TONEWIRE_NAME", L"unit");
+    check(WindowsSound::driver() == file, "an output of its own: there in tests");
+    SetEnvironmentVariableW(L"TONEWIRE_NAME", nullptr);
+    SetEnvironmentVariableW(L"TONEWIRE_USBIP", file.c_str());
+    check(WindowsSound::driver().empty(), "an output of its own: never outside of tests");
+    DeleteFileW(file.c_str());
+    RemoveDirectoryW(folder.c_str());
+    RemoveDirectoryW(top.c_str());
+}
+
 int main() {
     networks();
     watching();
     sliding();
     turns();
+    ownOutput();
     {  // does a change interrupt the sound?
         Settings a;
         a.name = L"A";

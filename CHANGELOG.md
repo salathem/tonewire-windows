@@ -1,9 +1,10 @@
 # Changelog
 
-## Not released yet
+## 2.8.0
 
-- **Sends what other programs play in Windows**, for example a browser or a player that does not know ASIO. Choose the output at “Sound of Windows” in the settings. It still comes out there, too. Nothing is sent unless you choose it.
-- **“Tonewire” as an output of its own in Windows** is being tried. It needs the driver of another project, which Tonewire neither contains nor installs.
+- **Sends what other programs play in Windows**, for example a browser or a player that does not know ASIO. Choose the output at “Sound of Windows” in the settings. It still comes out there, too. Nothing is sent unless you choose it. Every sound on that output goes out then, also the one of a new mail.
+
+“Tonewire” as an output of its own in Windows is not in this version. It is being tried.
 
 ## 2.7.0
 

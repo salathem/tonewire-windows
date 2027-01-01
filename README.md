@@ -23,11 +23,12 @@ A sound card for your network cable. Audio programs on a Windows PC can use soun
 | Mixing console to a PC with Windows 10, 2 channels, about an hour | 3.8 million packets, none lost. When the console started again, the sound came back by itself |
 | The same PC after a fast start of Windows, seen once | Its USB network adapter passed on no stream at all, see [below](#good-to-know). Unplugged and plugged in again: sound after 4 seconds, 20 152 packets counted, none lost |
 | 64 channels each way inside one PC | Every channel bit-exact |
+| The sound of Windows, sent for 10 minutes inside one PC with Windows 11 | No gap. 36 ms from the program to the network, with 10 ms latency for sending |
 | Cable out and in again | Sound back about 5 seconds after the port was ready |
 
 Everything that was measured, also what went wrong: [IMPLEMENTATIONS](https://github.com/salathem/tonewire/blob/main/IMPLEMENTATIONS.md).
 
-**Not tested:** Dante and RAVENNA devices, sending to a console, more than 8 channels over a real network, Windows on ARM. The question in new networks was tested with pretended networks and in one real one, not yet by carrying a PC to another place. Nobody has certified it, and it does not claim to conform to AES67.
+**Not tested:** Dante and RAVENNA devices, sending to a console, the sound of Windows on Windows 10, more than 8 channels over a real network, Windows on ARM. The question in new networks was tested with pretended networks and in one real one, not yet by carrying a PC to another place. Nobody has certified it, and it does not claim to conform to AES67.
 
 ## Install
 
@@ -52,13 +53,13 @@ If **Smart App Control** is on (Windows 11), it blocks every program without a s
 The release shows the SHA-256 of the installer. In PowerShell:
 
 ```powershell
-Get-FileHash .\Tonewire-2.7.0-setup.exe
+Get-FileHash .\Tonewire-2.8.0-setup.exe
 ```
 
 The installer is built by GitHub from this source, not on somebody's PC, and installed, used and removed on two fresh Windows computers before it is published. With the [GitHub CLI](https://cli.github.com) you can check that it really comes from there:
 
 ```powershell
-gh attestation verify .\Tonewire-2.7.0-setup.exe --repo salathem/tonewire-windows
+gh attestation verify .\Tonewire-2.8.0-setup.exe --repo salathem/tonewire-windows
 ```
 
 ## Good to know

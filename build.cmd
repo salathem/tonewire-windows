@@ -32,5 +32,5 @@ cl %T% tests\player.cpp /Fe%OUT%\player.exe || exit /b 1
 cl %T% tests\plug.cpp /Fe%OUT%\plug.exe || exit /b 1
 cl %T% tests\host.cpp /Fe%OUT%\host.exe || exit /b 1
 cl %T% tests\multihost.cpp /Fe%OUT%\multihost.exe || exit /b 1
-cl %W% /std:c++17 /EHsc tests\unit.cpp app\listen.cpp app\german.cpp %ENGINE% /Fo%OUT%\objt\ /Fe%OUT%\unit.exe || exit /b 1
+cl %W% /std:c++17 /EHsc tests\unit.cpp app\listen.cpp app\german.cpp app\windows.cpp app\usbcard.cpp %ENGINE% /Fo%OUT%\objt\ /Fe%OUT%\unit.exe || exit /b 1
 echo BUILT
