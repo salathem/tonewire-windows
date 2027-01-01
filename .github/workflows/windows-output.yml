@@ -61,6 +61,9 @@ jobs:
           $p = Start-Process ".\$name" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /COMPONENTS=main,client' -Wait -PassThru
           if ($p.ExitCode -notin 0, 3010) { throw "setup: $($p.ExitCode)" }
           Get-Service AudioEndpointBuilder, Audiosrv | Start-Service
+          # Otherwise the sounds of Windows itself are sent, too, as they should be, and disturb the measurement.
+          Get-ChildItem HKCU:\AppEvents\Schemes\Apps -Recurse | Where-Object PSChildName -eq '.Current' |
+            Set-ItemProperty -Name '(default)' -Value ''
           pip install --quiet numpy==2.2.6
       - name: Play
         shell: pwsh

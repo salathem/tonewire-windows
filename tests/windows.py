@@ -131,7 +131,9 @@ def measure(app, console, seconds, own=False):
     # Much in its buffer, because here the program itself must not be late.
     p = player(app, "--wait", 1, "--seconds", seconds, "--buffer", 100 if own else 0)
     app.wait(p, "begins")
-    end = time.time() + seconds - 3
+    time.sleep(2.2)
+    began = jumps(console)
+    end = time.time() + seconds - 5
     while time.time() < end:
         time.sleep(1.1)
         q = player(app, "--seconds", 0.6, log="second", hz=3000)
@@ -140,7 +142,7 @@ def measure(app, console, seconds, own=False):
     time.sleep(0.5)
     sound, came, holes = ears.sound()
     time.sleep(1.1)
-    jumped = jumps(console) - before
+    jumped = jumps(console) - began
     if not own:
         app.finish()
     begin = re.search(r"begins ([\d.]+) padding (\d+)", text(p))
@@ -156,7 +158,8 @@ def measure(app, console, seconds, own=False):
     if left[1] >= 3:
         find(app, sound[a:b, 0], text(p))
     check(holes == 0, "no packet is missing", holes)
-    check(jumped <= own, "never too late", f"{jumped} jumps")  # own: 1 where the sound begins
+    check(began - before <= 1 and jumped == 0, "never too late",
+          f"{began - before} jumps at the start, {jumped} after")
     late, buffered = (came[loud[0]] - float(begin[1])) * 1000, int(begin[2]) / 48
     print(f"      pitch {left[2]:+.1f} ppm; from the program to the network {late:.1f} ms, "
           f"of these {buffered:.1f} ms in the buffer of the program", flush=True)
