@@ -1161,9 +1161,13 @@ void takeByHand() {
 }
 
 // ---------------------------------------------------------------- Layout
-LRESULT CALLBACK wheelProc(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR, DWORD_PTR) {
-    return m == WM_MOUSEWHEEL ? 0 : DefSubclassProc(w, m, a, b);
-}  // must not change the volume unnoticed
+// The slider. The wheel must not change the volume unnoticed. Windows only draws again where its own knob
+// was, and that is smaller than the one that is drawn here: then parts of the old one stay.
+LRESULT CALLBACK levelProc(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR, DWORD_PTR) {
+    if (m == WM_MOUSEWHEEL) return 0;
+    if (m == WM_PAINT) InvalidateRect(w, nullptr, FALSE);
+    return DefSubclassProc(w, m, a, b);
+}
 
 void hideFocus(HWND w) {
     SendMessageW(w, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS | UISF_HIDEACCEL), 0);
@@ -1352,7 +1356,7 @@ void build() {
                         10, 10, w, (HMENU)ID_LEVEL, g_app.instance, nullptr);
     g_item.push_back({v, MAIN, false, 0, 0, 1, 1});
     g_kind[v] = Kind::Button;
-    SetWindowSubclass(v, wheelProc, 1, 0);
+    SetWindowSubclass(v, levelProc, 1, 0);
     SendMessageW(v, TBM_SETRANGEMIN, FALSE, kMinListenDb);
     SendMessageW(v, TBM_SETRANGEMAX, FALSE, kMaxListenDb);
     SendMessageW(v, TBM_SETPAGESIZE, 0, 5);

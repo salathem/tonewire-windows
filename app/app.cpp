@@ -323,7 +323,11 @@ Status App::sending() const {
     }
     const std::wstring idle =
         !set.tx.windows.empty()
-            ? format(tr(L" What plays on “%ls” goes out, too."), set.tx.windowsName.c_str())
+            ? format(WindowsSound::waits(s)
+                         ? tr(L" A program plays into the card. Until it ends, what plays on “%ls” does not "
+                              L"go out.")
+                         : tr(L" What plays on “%ls” goes out, too."),
+                     set.tx.windowsName.c_str())
         : programs().empty() ? tr(L" No program uses the card yet, so silence is sent.")
                              : L"";
     if (tx == TX_IN_SYNC)
@@ -442,7 +446,7 @@ static void keepHoles() {
         for (const auto& c : g_app.set.rx)
             if ((uint32_t)c.first == s->rx[i].first) n = c.name;
         note(format(tr(L"“%ls” broke off for a moment, with every packet there (%llu times since the last "
-                       L"line, at most %u ms). The cause is at the sender."),
+                       L"line, at most %u ms). If that is not part of the music, the cause is at the sender."),
                     n.c_str(), h.count, h.longest));
     }
 }

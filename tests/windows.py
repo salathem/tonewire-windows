@@ -143,6 +143,8 @@ def measure(app, console, seconds, own=False):
     sound, came, holes = ears.sound()
     time.sleep(1.1)
     jumped = jumps(console) - began
+    gaps = run.counter(console, "gaps")
+    check(own or gaps == 0, "a program that ends is no gap in sending", f"{gaps} ms")
     if not own:
         app.finish()
     begin = re.search(r"begins ([\d.]+) padding (\d+)", text(p))
@@ -190,6 +192,9 @@ def first():
     app.host(6, "--out-sine").wait(30)
     time.sleep(4)
     p.wait(30)
+    time.sleep(1.1)
+    gaps = run.counter(console, "gaps")
+    check(gaps == 0, "making room for another program is no gap in sending", f"{gaps} ms")
     app.finish()
     sound, came, holes = ears.sound()
     parts = np.array_split(sound[:, 0], len(sound) // 9600)

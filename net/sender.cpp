@@ -400,6 +400,9 @@ void Sender::run(Plan plan, std::vector<unsigned long long> sockets, uint32_t ip
     int64_t n = -1;
     uint32_t offset = s_->txOffset;
     bool valid = s_->txOffsetValid != 0, had = false;
+    uint32_t player = 0;   // whose sound is sent,
+    int64_t since = 0;     // since when,
+    uint64_t missing = 0;  // and how much of it did not come in time
     int64_t offSince = 0, checked = 0, peaked = 0;
     const int64_t begin = msNow();
     int inRow = 0;
@@ -477,13 +480,22 @@ void Sender::run(Plan plan, std::vector<unsigned long long> sockets, uint32_t ip
         const int empty = reader.read(
             s_->outBlock, all, n * kBlock, kBlock, [&](int ch) { return s_->out[ch]; },
             [&](int ch) { return tone.data() + (size_t)ch * kBlock; });
-        const bool active = s_->txPid && j - s_->txSeen < 200;  // gap: the program delivers, but too late
-        if (!active)
+        // A gap: the program delivers, but too late. So it only counts once the same program goes on. One
+        // that ends leaves none, nor does one that begins, while what was there before it runs out.
+        if (const uint32_t who = s_->txPid; who != player) {
+            player = who;
+            since = j;
+            missing = 0;
             had = false;
-        else if (!empty)
+        }
+        if (!player || j - s_->txSeen >= 200)
+            had = false;
+        else if (!empty) {
+            s_->txEmpty += missing;
+            missing = 0;
             had = true;
-        else if (had)
-            s_->txEmpty += (uint64_t)empty;
+        } else if (had && j - since >= 200)
+            missing += (uint64_t)empty;
         const uint32_t ts = (uint32_t)(n * kBlock) + offset;
         ++n;
         if (!inRow++) groupAt = t;

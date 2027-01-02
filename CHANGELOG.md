@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.1
+
+- **The volume slider for listening is drawn cleanly.** While it moved, parts of the old knob and of the blue bar stayed.
+- While a program plays into the card, the window now says that the sound of Windows does not go out. It said the opposite.
+- When a program that plays ends, or makes room for another one, the log does not call that a gap in sending any more.
+- The log does not blame the sender for every sudden pause any more, as the pause can be part of the music.
+
 ## 2.8.0
 
 - **Sends what other programs play in Windows**, for example a browser or a player that does not know ASIO. Choose the output at “Sound of Windows” in the settings. It still comes out there, too. Nothing is sent unless you choose it. Every sound on that output goes out then, also the one of a new mail.

@@ -50,6 +50,9 @@ user.GetDlgItem.argtypes = [w.HWND, c.c_int]
 user.IsWindowVisible.argtypes = [w.HWND]
 user.PrintWindow.argtypes = [w.HWND, c.c_void_p, w.UINT]
 user.ReleaseDC.argtypes = [w.HWND, c.c_void_p]
+user.RedrawWindow.argtypes = [w.HWND, c.c_void_p, c.c_void_p, w.UINT]
+user.GetDC.restype, user.GetDC.argtypes = w.HWND, [w.HWND]
+gdi.BitBlt.argtypes = [c.c_void_p, *[c.c_int] * 4, c.c_void_p, c.c_int, c.c_int, w.DWORD]
 user.SendMessageW.argtypes = user.PostMessageW.argtypes = [w.HWND, w.UINT, c.c_size_t, c.c_ssize_t]
 user.SendMessageW.restype = c.c_ssize_t
 for function in (gdi.CreateCompatibleDC, gdi.CreateCompatibleBitmap, gdi.SelectObject):
@@ -426,6 +429,57 @@ def hearing():
     check(window.end(), "ends clean")
 
 
+def on_screen(handle):
+    """What really is on the screen. For a picture, the window would draw itself again, and hide leftovers."""
+    area = w.RECT()
+    user.GetClientRect(w.HWND(handle), c.byref(area))
+    screen = user.GetDC(handle)
+    memory = gdi.CreateCompatibleDC(screen)
+    bitmap = gdi.CreateCompatibleBitmap(screen, area.right, area.bottom)
+    before = gdi.SelectObject(memory, bitmap)
+    gdi.BitBlt(memory, 0, 0, area.right, area.bottom, screen, 0, 0, 0xCC0020)
+    gdi.SelectObject(memory, before)
+    head = struct.pack("<IiiHHIIiiII", 40, area.right, -area.bottom, 1, 32, 0, 0, 0, 0, 0, 0)
+    data = c.create_string_buffer(area.right * area.bottom * 4)
+    gdi.GetDIBits(memory, bitmap, 0, area.bottom, data, c.c_char_p(head), 0)
+    gdi.DeleteObject(bitmap)
+    gdi.DeleteDC(memory)
+    user.ReleaseDC(handle, screen)
+    return np.frombuffer(data, np.uint8).reshape(area.bottom, area.right, 4)[:, :, :3].astype(int)
+
+
+def slider():
+    """Nothing of the old knob may stay when the volume for listening changes."""
+    window = Window("slider", settings(8, sending=False))
+    if len(window.menu(HEAR, 1)) < 2:
+        print("SKIP  this computer has no output for sound")
+        return
+    level = user.GetDlgItem(window.handle, LEVEL)
+    wrong = {}
+
+    def look(what):
+        time.sleep(0.1)
+        seen = on_screen(level)
+        user.RedrawWindow(level, None, None, 0x105)  # all of it, now
+        wrong[what] = int((np.abs(seen - on_screen(level)).max(2) > 8).sum())
+
+    for place in (-50, -10, 0, -60, -30):
+        user.SendMessageW(level, 0x405, 1, place)
+        look(f"set to {place}")
+    height, width = on_screen(level).shape[:2]
+    x = int(width * 0.5)
+    user.PostMessageW(level, 0x201, 1, height // 2 << 16 | x)
+    for x in [*range(x, width - 4, 9), *range(width - 4, 4, -9)]:
+        user.PostMessageW(level, 0x200, 1, height // 2 << 16 | x)
+        look(f"dragged to {x}")
+    user.PostMessageW(level, 0x202, 0, height // 2 << 16 | x)
+    time.sleep(0.2)
+    check(not any(wrong.values()), "the slider leaves nothing behind", wrong)
+    lowest = user.SendMessageW(level, 0x400, 0, 0)
+    check(lowest < -50 and f"Level={lowest}" in window.saved(), "its place is saved", window.saved())
+    check(window.end(), "ends clean")
+
+
 def windows():
     """The sound of Windows is sent, too, and never what is heard over the same output."""
     file = os.path.join(BUILD, "probe", "circle.f32")
@@ -793,9 +847,10 @@ def deaf():
     check(seen, "other things arrive: it is the adapter", window.read(HEAD_RECEIVING))
     window.press(HEAD_RECEIVING)
     window.picture(window.details()).save(os.path.join(window.folder, "deaf.png"))
+    seen = window.wait_for(lambda: "passes on no multicast at all" in window.log())  # written once a second
+    check(seen, "the log says so", window.log())
     talker("239.78.242.1", 6090, 2, seconds=5)
     check(window.wait_for(lambda: "Sound arrives" in window.read(HEAD_RECEIVING)), "goes on by itself")
-    check("passes on no multicast at all" in window.log(), "the log says so", window.log())
     check(window.end(), "ends clean")
 
 
@@ -851,7 +906,7 @@ def pictures():
     check(all(window.end() for window in windows), "ends clean")
 
 
-CASES = [pages, questions, keys, finding, hearing, windows, own_output, networks,
+CASES = [pages, questions, keys, finding, hearing, slider, windows, own_output, networks,
          menu, restart, deaf, sizes, languages]
 
 if __name__ == "__main__":

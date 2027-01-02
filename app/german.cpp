@@ -234,6 +234,8 @@ static const std::unordered_map<std::wstring_view, const wchar_t*> kGerman = {
     {L" No program uses the card yet, so silence is sent.",
      L" Noch benutzt kein Programm die Karte, darum wird Stille gesendet."},
     {L" What plays on “%ls” goes out, too.", L" Was auf «%ls» läuft, geht mit."},
+    {L" A program plays into the card. Until it ends, what plays on “%ls” does not go out.",
+     L" Gerade spielt ein Programm in die Karte. Was auf «%ls» läuft, geht erst danach wieder hinaus."},
     {L"The sound of Windows is missing", L"Der Ton von Windows fehlt"},
     {L"The output “%ls” is not there. Plug it in, or choose another one at “Sound of Windows” under “Change "
      L"settings …”. What plays into the card goes out.",
@@ -397,9 +399,9 @@ static const std::unordered_map<std::wstring_view, const wchar_t*> kGerman = {
     {L"Multicast arrives again, or nothing is missing any more",
      L"Multicast kommt wieder an, oder es fehlt nichts mehr"},
     {L"“%ls” broke off for a moment, with every packet there (%llu times since the last line, at most %u "
-     L"ms). The cause is at the sender.",
+     L"ms). If that is not part of the music, the cause is at the sender.",
      L"«%ls» setzte kurz aus, obwohl jedes Paket da war (%llu-mal seit der letzten Zeile, höchstens %u "
-     L"ms). Die Ursache liegt beim Sender."},
+     L"ms). Gehört das nicht zur Musik, liegt die Ursache beim Sender."},
     {L"recognizing the network", L"Netz erkennen"},
     {L"sending", L"Senden"},
     {L"receiving", L"Empfangen"},

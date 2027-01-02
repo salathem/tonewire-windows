@@ -53,13 +53,13 @@ If **Smart App Control** is on (Windows 11), it blocks every program without a s
 The release shows the SHA-256 of the installer. In PowerShell:
 
 ```powershell
-Get-FileHash .\Tonewire-2.8.0-setup.exe
+Get-FileHash .\Tonewire-2.8.1-setup.exe
 ```
 
 The installer is built by GitHub from this source, not on somebody's PC, and installed, used and removed on two fresh Windows computers before it is published. With the [GitHub CLI](https://cli.github.com) you can check that it really comes from there:
 
 ```powershell
-gh attestation verify .\Tonewire-2.8.0-setup.exe --repo salathem/tonewire-windows
+gh attestation verify .\Tonewire-2.8.1-setup.exe --repo salathem/tonewire-windows
 ```
 
 ## Good to know
@@ -68,7 +68,7 @@ gh attestation verify .\Tonewire-2.8.0-setup.exe --repo salathem/tonewire-window
 
 **Sending in somebody else's network.** Ask first. In each new network, Tonewire asks you whether to send there, and nothing goes out before you say yes. It listens before it sends, never uses an address that is taken, never sends over Wi-Fi, and never becomes the clock of the network. But your streams still use the bandwidth of others.
 
-**Sound of Windows.** Some programs do not know ASIO, a browser for example. In the settings, choose at *Sound of Windows* the output where they play. Tonewire then sends that on outputs 1 and 2, and it still comes out there.
+**Sound of Windows.** Some programs do not know ASIO, a browser for example. In the settings, choose at *Sound of Windows* the output where they play. Tonewire then sends that on outputs 1 and 2, and it still comes out there. A program that plays into the card itself goes first: until it ends, the sound of Windows is not sent.
 
 - **Every sound on that output goes out**, also the one of a new mail. Turn such sounds off, or let them play on another output.
 - As soon as a program plays into the ASIO card, only that one is sent. 2 seconds after it has become quiet, Windows comes again.

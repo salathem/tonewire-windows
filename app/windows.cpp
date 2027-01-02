@@ -21,16 +21,18 @@ static int32_t left24(float x) {  // 24 bit, left-aligned in 32
     return (int32_t)std::lround(std::clamp((double)x, -1.0, 8388607.0 / 8388608.0) * 8388608.0) * 256;
 }
 
-// May this be sent now? Not while somebody plays into the card itself.
-bool WindowsSound::mine(Shared* s, bool loud) {
+bool WindowsSound::waits(const Shared* s) {
     const uint32_t me = GetCurrentProcessId();
     const int64_t j = msNow();
     for (const auto& c : s->client)
-        if (c.pid && c.pid != me && c.plays && j - c.seen < 2000) {
-            Turn::give(s);
-            return false;
-        }
-    return turn_.mine(s, loud);
+        if (c.pid && c.pid != me && c.plays && j - c.seen < 2000) return true;
+    return false;
+}
+
+bool WindowsSound::mine(Shared* s, bool loud) {
+    if (!waits(s)) return turn_.mine(s, loud);
+    Turn::give(s);
+    return false;
 }
 
 void WindowsSound::take(const std::wstring& output) {

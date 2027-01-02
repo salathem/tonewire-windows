@@ -688,6 +688,15 @@ static void turns() {
     check(!turn.mine(s.get(), true) && s->txPid == me + 4, "never taken from another one");
     s->txSeen = msNow() - 2001;
     check(turn.mine(s.get(), true) && s->txPid == me, "only when that one has been gone for 2 s");
+    auto& c = s->client[1];
+    c.pid = me + 4;
+    c.seen = msNow();
+    const bool silent = WindowsSound::waits(s.get());
+    c.plays = 1;
+    const bool plays = WindowsSound::waits(s.get());
+    c.seen = msNow() - 2001;
+    check(!silent && plays && !WindowsSound::waits(s.get()),
+          "the sound of Windows waits only while a program really plays into the card");
 }
 
 // The output "Tonewire" must not be offered outside of tests, even if its driver is installed.

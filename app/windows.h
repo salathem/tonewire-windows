@@ -40,6 +40,9 @@ public:
         double late;              // ms: so much too late it asked for more, at worst
     };
 
+    // Somebody plays into the card itself. That goes first, and the sound of Windows is not sent meanwhile.
+    static bool waits(const Shared* s);
+
     static std::wstring driver();  // the program that plugs the own output in, empty: there is none
 
     int port() const { return port_; }  // where the own output listens, for tests
@@ -51,7 +54,7 @@ private:
     void run();
     HRESULT session(Shared* s);
     HRESULT ownSession(Shared* s);
-    bool mine(Shared* s, bool loud);
+    bool mine(Shared* s, bool loud);  // may this be sent now?
     std::wstring output_;
     std::thread thread_;
     std::atomic<bool> quit_{false};
